@@ -5,10 +5,20 @@ let package = Package(
     name: "Doggo",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(
-            name: "Doggo",
+        .target(
+            name: "DoggoCore",
             path: "Sources/Pip",
             linkerSettings: [.linkedLibrary("sqlite3")]
+        ),
+        .executableTarget(
+            name: "Doggo",
+            dependencies: ["DoggoCore"],
+            path: "Sources/DoggoMain"
+        ),
+        .executableTarget(
+            name: "DoggoSelfTest",
+            dependencies: ["DoggoCore"],
+            path: "Tests/DoggoSelfTest"
         )
     ]
 )

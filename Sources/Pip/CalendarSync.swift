@@ -51,6 +51,7 @@ final class CalendarSync: ObservableObject {
 
     private let store = EKEventStore()
     private var loadedMonth = Date()
+    private var eventsByDay: [String: [SyncedEvent]] = [:]
     private var storeObserver: AnyCancellable?
 
     var isAuthorized: Bool { status == .authorized }
@@ -115,22 +116,34 @@ final class CalendarSync: ObservableObject {
     func reload() {
         guard isAuthorized else {
             events = []
+            eventsByDay = [:]
             return
         }
         let calendar = Calendar.current
-        let today = Date()
-        let anchorMin = min(today, loadedMonth)
-        let anchorMax = max(today, loadedMonth)
-        guard let start = calendar.date(byAdding: .month, value: -1, to: calendar.startOfDay(for: anchorMin)),
-              let end = calendar.date(byAdding: .month, value: 2, to: calendar.startOfDay(for: anchorMax)) else { return }
+        let todayStart = calendar.startOfDay(for: Date())
+        let monthStart = calendar.startOfDay(for: loadedMonth)
 
-        let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
-        let raw = store.events(matching: predicate)
-        events = raw
-            .filter { $0.status != .canceled }
-            .map { event in
+        // Fetch bounded windows around today and the viewed month instead of spanning years between them.
+        var windows: [(Date, Date)] = []
+        if let start = calendar.date(byAdding: .month, value: -1, to: todayStart),
+           let end = calendar.date(byAdding: .month, value: 2, to: todayStart) {
+            windows.append((start, end))
+        }
+        let monthGap = abs(calendar.dateComponents([.day], from: todayStart, to: monthStart).day ?? 0)
+        if monthGap > 28,
+           let start = calendar.date(byAdding: .month, value: -1, to: monthStart),
+           let end = calendar.date(byAdding: .month, value: 2, to: monthStart) {
+            windows.append((start, end))
+        }
+
+        var seen: Set<String> = []
+        var mapped: [SyncedEvent] = []
+        for (start, end) in windows {
+            let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
+            for event in store.events(matching: predicate) where event.status != .canceled {
                 let id = "\(event.eventIdentifier ?? UUID().uuidString)-\(Int(event.startDate.timeIntervalSince1970))"
-                return SyncedEvent(
+                guard seen.insert(id).inserted else { continue }
+                mapped.append(SyncedEvent(
                     id: id,
                     eventIdentifier: event.eventIdentifier ?? "",
                     title: (event.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled event" : event.title,
@@ -141,25 +154,39 @@ final class CalendarSync: ObservableObject {
                     colorHex: Self.hexColor(from: event.calendar?.cgColor),
                     meetingURL: Self.extractMeetingURL(from: event),
                     isEditable: event.calendar?.allowsContentModifications ?? false
-                )
+                ))
             }
-            .sorted { a, b in
-                if a.isAllDay != b.isAllDay { return a.isAllDay }
-                return a.startDate < b.startDate
+        }
+        mapped.sort { a, b in
+            if a.isAllDay != b.isAllDay { return a.isAllDay }
+            return a.startDate < b.startDate
+        }
+        events = mapped
+        rebuildIndex(mapped, calendar: calendar)
+    }
+
+    private func rebuildIndex(_ items: [SyncedEvent], calendar: Calendar) {
+        var index: [String: [SyncedEvent]] = [:]
+        for event in items {
+            let firstDay = calendar.startOfDay(for: event.startDate)
+            let lastInstant = event.endDate > event.startDate
+                ? event.endDate.addingTimeInterval(-1)
+                : event.startDate
+            let lastDay = calendar.startOfDay(for: lastInstant)
+            var cursor = firstDay
+            var count = 0
+            while cursor <= lastDay && count < 62 {
+                index[ActivityTracker.dayString(cursor), default: []].append(event)
+                guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+                cursor = next
+                count += 1
             }
+        }
+        eventsByDay = index
     }
 
     func events(on day: Date) -> [SyncedEvent] {
-        let calendar = Calendar.current
-        let dayStart = calendar.startOfDay(for: day)
-        guard let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) else { return [] }
-        return events.filter { event in
-            if event.isAllDay {
-                return calendar.isDate(event.startDate, inSameDayAs: dayStart)
-                    || (event.startDate < dayEnd && event.endDate > dayStart)
-            }
-            return event.startDate < dayEnd && event.endDate > dayStart
-        }
+        eventsByDay[ActivityTracker.dayString(day)] ?? []
     }
 
     func hasEvent(on day: Date) -> Bool {
@@ -208,8 +235,24 @@ final class CalendarSync: ObservableObject {
 
     @discardableResult
     func removeEvent(_ synced: SyncedEvent) -> Bool {
-        guard isAuthorized, synced.isEditable,
-              let event = store.event(withIdentifier: synced.eventIdentifier) else { return false }
+        guard isAuthorized, synced.isEditable, !synced.eventIdentifier.isEmpty else { return false }
+        let windowStart = synced.startDate.addingTimeInterval(-60)
+        let windowEnd = max(synced.endDate, synced.startDate).addingTimeInterval(60)
+        let predicate = store.predicateForEvents(withStart: windowStart, end: windowEnd, calendars: nil)
+        let occurrence = store.events(matching: predicate).first { candidate in
+            candidate.eventIdentifier == synced.eventIdentifier
+                && abs(candidate.startDate.timeIntervalSince(synced.startDate)) < 1
+        }
+        let target: EKEvent?
+        if let occurrence {
+            target = occurrence
+        } else if let direct = store.event(withIdentifier: synced.eventIdentifier),
+                  abs(direct.startDate.timeIntervalSince(synced.startDate)) < 1 {
+            target = direct
+        } else {
+            target = nil
+        }
+        guard let event = target else { return false }
         do {
             try store.remove(event, span: .thisEvent, commit: true)
             reload()
@@ -295,30 +338,45 @@ final class CalendarSync: ObservableObject {
 
     private static let meetingHosts = [
         "zoom.us", "meet.google.com", "teams.microsoft.com", "teams.live.com",
-        "webex.com", "whereby.com", "facetime.apple.com", "cal.com", "around.co", "huddle"
+        "webex.com", "whereby.com", "facetime.apple.com", "cal.com", "around.co", "app.slack.com"
     ]
+
+    private static func isSafeWebURL(_ url: URL) -> Bool {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let scheme = components.scheme?.lowercased(), (scheme == "http" || scheme == "https"),
+              components.user == nil, components.password == nil,
+              let host = components.host, !host.isEmpty else { return false }
+        return true
+    }
+
+    private static func matchesMeetingHost(_ host: String) -> Bool {
+        meetingHosts.contains { domain in
+            host == domain || host.hasSuffix("." + domain)
+        }
+    }
 
     private static func extractMeetingURL(from event: EKEvent) -> URL? {
         var candidates: [URL] = []
-        if let url = event.url, ["http", "https"].contains(url.scheme?.lowercased()) {
-            candidates.append(url)
+        let safeEventURL: URL? = event.url.flatMap { isSafeWebURL($0) ? $0 : nil }
+        if let safeEventURL {
+            candidates.append(safeEventURL)
         }
         let text = [event.location, event.notes].compactMap { $0 }.joined(separator: "\n")
         if !text.isEmpty, let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
             let range = NSRange(text.startIndex..<text.endIndex, in: text)
             for match in detector.matches(in: text, range: range) {
-                if let url = match.url, ["http", "https"].contains(url.scheme?.lowercased()) {
+                if let url = match.url, isSafeWebURL(url) {
                     candidates.append(url)
                 }
             }
         }
         if let video = candidates.first(where: { url in
-            let host = (url.host ?? "").lowercased()
-            return meetingHosts.contains { host.contains($0) }
+            guard let host = url.host?.lowercased() else { return false }
+            return matchesMeetingHost(host)
         }) {
             return video
         }
-        return event.url
+        return safeEventURL
     }
 
     /// Parses optional leading time like "3pm Dentist", "10:30 am Standup", or "14:00 Review".

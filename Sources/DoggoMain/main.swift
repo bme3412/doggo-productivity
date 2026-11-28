@@ -1,0 +1,3 @@
+import DoggoCore
+
+DoggoApp.main()

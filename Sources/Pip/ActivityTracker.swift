@@ -82,6 +82,10 @@ final class ActivityTracker: ObservableObject {
     private var ticks = 0
     private var timer: Timer?
     private var walkTimer: Timer?
+    private var tickTask: Task<Void, Never>?
+    private var tickGeneration: UInt64 = 0
+    private var walkCheckTask: Task<Void, Never>?
+    private var walkCheckGeneration: UInt64 = 0
     private var lastTick: Date?
     private var focusStretch: TimeInterval = 0
     private var previousTab: BrowserBridge.Tab?
@@ -149,6 +153,14 @@ final class ActivityTracker: ObservableObject {
 
     func setSessionActive(_ active: Bool) {
         sessionActive = active
+        if !active {
+            tickGeneration &+= 1
+            tickTask?.cancel()
+            tickTask = nil
+            walkCheckGeneration &+= 1
+            walkCheckTask?.cancel()
+            walkCheckTask = nil
+        }
         resetActivity()
         lastTick = nil
         if !active { save() }
@@ -166,6 +178,9 @@ final class ActivityTracker: ObservableObject {
     func endWalk() {
         walkTimer?.invalidate()
         walkTimer = nil
+        walkCheckGeneration &+= 1
+        walkCheckTask?.cancel()
+        walkCheckTask = nil
         Prefs.walkStart = nil
         walk = nil
     }
@@ -187,17 +202,30 @@ final class ActivityTracker: ObservableObject {
             onWalkFinished?()
             return
         }
-        guard sessionActive, let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
-              let browser = BrowserBridge.browser(for: bundleID), let url = BrowserBridge.activeURL(browser),
-              let host = BrowserBridge.host(from: url), Prefs.isDistracting(host), Date() < walk.end else { return }
-        BrowserBridge.redirectActiveTab(browser, from: url)
+        guard sessionActive, walkCheckTask == nil,
+              let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+              let browser = BrowserBridge.browser(for: bundleID) else { return }
+        walkCheckGeneration &+= 1
+        let generation = walkCheckGeneration
+        walkCheckTask = Task { [weak self] in
+            defer {
+                if let self, self.walkCheckGeneration == generation {
+                    self.walkCheckTask = nil
+                }
+            }
+            guard let url = await BrowserBridge.activeURL(browser),
+                  !Task.isCancelled, let self, self.walkCheckGeneration == generation,
+                  self.sessionActive, let activeWalk = self.walk, Date() < activeWalk.end,
+                  let host = BrowserBridge.host(from: url), Prefs.isDistracting(host) else { return }
+            await BrowserBridge.redirectActiveTab(browser, from: url)
+        }
     }
 
     func closeDistractingTab(on host: String) {
         if let tab = previousTab, tab.host == host,
            NSRunningApplication.runningApplications(withBundleIdentifier: tab.browser.bundleID).first != nil {
             previousTab = nil
-            BrowserBridge.closeActiveTab(tab)
+            Task { await BrowserBridge.closeActiveTab(tab) }
         }
         resetStreak()
     }
@@ -214,6 +242,7 @@ final class ActivityTracker: ObservableObject {
     }
 
     private func tick() {
+        guard tickTask == nil else { return }
         let now = Date()
         if let lastTick, now.timeIntervalSince(lastTick) > 3 * interval { resetActivity() }
         lastTick = now
@@ -237,23 +266,66 @@ final class ActivityTracker: ObservableObject {
             return
         }
 
-        deskSeconds += interval
         let bundle = app.bundleIdentifier ?? ""
+        let appName = app.localizedName
         let browser = BrowserBridge.browser(for: bundle)
-        let tab = browser.flatMap { BrowserBridge.activeTab($0) }
-        let url = tab?.url ?? browser.flatMap { BrowserBridge.activeURL($0) }
+        let prevTab = previousTab
+        let prevBrowserToCheck: BrowserBridge.Browser? = {
+            guard let prevTab, let prevHost = prevTab.host, Prefs.isDistracting(prevHost),
+                  prevTab.browser.bundleID != bundle,
+                  !NSRunningApplication.runningApplications(withBundleIdentifier: prevTab.browser.bundleID).isEmpty else {
+                return nil
+            }
+            return prevTab.browser
+        }()
+
+        if browser == nil && prevBrowserToCheck == nil {
+            finishTick(now: now, bundle: bundle, appName: appName, browser: nil, tab: nil, closedDistraction: false)
+            return
+        }
+
+        tickGeneration &+= 1
+        let generation = tickGeneration
+        tickTask = Task { [weak self] in
+            let tab: BrowserBridge.Tab? = if let browser { await BrowserBridge.activeTab(browser) } else { nil }
+            let closedDistraction: Bool
+            if let prevTab, let prevHost = prevTab.host, Prefs.isDistracting(prevHost) {
+                if let tab, tab.browser == prevTab.browser {
+                    closedDistraction = tab.confirmsClosure(of: prevTab)
+                } else if let prevBrowserToCheck {
+                    closedDistraction = await BrowserBridge.activeTab(prevBrowserToCheck)?.confirmsClosure(of: prevTab) ?? false
+                } else {
+                    closedDistraction = false
+                }
+            } else {
+                closedDistraction = false
+            }
+            guard let self, self.tickGeneration == generation else { return }
+            self.tickTask = nil
+            guard !Task.isCancelled, self.sessionActive else { return }
+            self.finishTick(now: now, bundle: bundle, appName: appName, browser: browser,
+                            tab: tab, closedDistraction: closedDistraction)
+        }
+    }
+
+    private func finishTick(now: Date, bundle: String, appName: String?, browser: BrowserBridge.Browser?,
+                            tab: BrowserBridge.Tab?, closedDistraction: Bool) {
+        deskSeconds += interval
+        let url = tab?.url
         let host = url.flatMap { BrowserBridge.host(from: $0) }
         let distracting = host.map(Prefs.isDistracting) ?? false
-        let closedDistraction = userClosedDistraction(current: tab, bundle: bundle)
         if bundle != Bundle.main.bundleIdentifier || closedDistraction { previousTab = tab }
 
         if bundle != Bundle.main.bundleIdentifier {
-            let key = host ?? app.localizedName ?? bundle
+            let key = host ?? appName ?? bundle
             if currentKey != key { currentKey = key }
             let hasFocusData = (browser == nil && !Self.isUntrackedBrowser(bundle)) || url != nil
             // A failed browser response can be temporary. A known non-web page or another app ends the visit.
             if host == nil, browser == nil || url?.isEmpty == false || tab?.count == 0 { siteSession.leave() }
             recordActivity(key: key, host: host, distracting: distracting, hasFocusData: hasFocusData, at: now)
+        } else if let keyWindow = NSApp.keyWindow, !(keyWindow is FloatingPanel) {
+            // Reading transcripts in Doggo Library or planning in Goals counts as focused time.
+            recordActivity(key: "Doggo", host: nil, distracting: false, hasFocusData: true, at: now)
         }
 
         if let host, distracting {
@@ -304,16 +376,6 @@ final class ActivityTracker: ObservableObject {
         }
         today = updated
         if startedVisit || (!qualifiedBefore && updated.focus?.metDailyTarget == true) { save() }
-    }
-
-    private func userClosedDistraction(current: BrowserBridge.Tab?, bundle: String) -> Bool {
-        guard let previousTab, let host = previousTab.host, Prefs.isDistracting(host) else { return false }
-        if let current, current.browser == previousTab.browser { return current.confirmsClosure(of: previousTab) }
-        guard previousTab.browser.bundleID != bundle,
-              !NSRunningApplication.runningApplications(withBundleIdentifier: previousTab.browser.bundleID).isEmpty else {
-            return false
-        }
-        return BrowserBridge.activeTab(previousTab.browser)?.confirmsClosure(of: previousTab) ?? false
     }
 
     private static func isUntrackedBrowser(_ bundleID: String) -> Bool {
@@ -448,11 +510,8 @@ final class ActivityTracker: ObservableObject {
     // MARK: - Persistence
 
     static func dayString(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = .autoupdatingCurrent
-        f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: date)
+        let parts = Calendar.autoupdatingCurrent.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
     private static var folder: URL {

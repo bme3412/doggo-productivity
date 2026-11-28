@@ -69,8 +69,12 @@ struct CompanionView: View {
     }
 
     private var overlayPadding: CGFloat {
-        if case .bubble = state.overlay, overlayEdge == .bottom {
-            return max(0, DogView.canvasSize.height + dockBlock - 14)
+        if overlayEdge == .bottom {
+            switch state.overlay {
+            case .bubble: return max(0, DogView.canvasSize.height + dockBlock - 14)
+            case .menu: return max(0, DogView.canvasSize.height + dockBlock - 12)
+            default: break
+            }
         }
         return DogView.canvasSize.height + dockBlock + 6
     }
@@ -132,7 +136,7 @@ struct CompanionView: View {
         let idleSince = visible.count > 1 ? idleStartedAt : nil
 
         if let event = state.pairPlay, !reduceMotion {
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: state.animationsPaused)) { timeline in
                 let now = timeline.date
                 ZStack(alignment: .bottomLeading) {
                     ForEach(Array(visible.enumerated()), id: \.element.id) { index, dog in
@@ -181,7 +185,7 @@ struct CompanionView: View {
         return DogView(mood: mood, moodChangedAt: mood == .petting ? (interactive?.started ?? baseChangedAt) : baseChangedAt,
                        bandana: bandana, hasTag: state.accessory == .brassTag, petting: interactive,
                        artwork: dog.artwork, scale: scale, motion: motion,
-                       pairPose: pairPose, syncedNow: syncedNow)
+                       pairPose: pairPose, syncedNow: syncedNow, isPaused: state.animationsPaused)
     }
 
     private var companionMood: Mood {
@@ -268,7 +272,9 @@ struct CompanionView: View {
         let groupOffset = alignment.horizontal == .trailing ? width - dogsWidth : 0
         let speaker = groupOffset + DogView.slot(at: guide, count: dogs.count).centerX
         let leading = min(width - NudgeBubble.width, max(0, speaker - NudgeBubble.width / 2))
-        let tail = NudgeBubble.Tail(x: speaker - leading, edge: overlayEdge)
+        // Suppress the upward tail when growing downward below an open dock so it doesn't point into the dock card.
+        let suppressTail = overlayEdge == .top && state.dock != nil
+        let tail = suppressTail ? nil : NudgeBubble.Tail(x: speaker - leading, edge: overlayEdge)
         return bubble(nudge, tail: tail)
             .frame(width: NudgeBubble.width)
             .offset(x: leading)
@@ -279,14 +285,30 @@ struct CompanionView: View {
         let dogs = appearance.visibleDogs
         let index = dogs.firstIndex { $0.id == (state.menuDogID ?? appearance.guide.id) } ?? 0
         let width = DogView.groupSize(count: dogs.count).width
-        let menuWidth: CGFloat = 148
-        let center = DogView.slot(at: index, count: dogs.count).centerX
-        let offset = min(width - menuWidth, max(0, center - menuWidth / 2))
-        return MenuView(state: state, tracker: tracker, alignment: .center)
+        let menuWidth: CGFloat = 188
+        let slot = DogView.slot(at: index, count: dogs.count)
+        let center = slot.offset.x + 139 * slot.scale
+        let margin: CGFloat = 6
+        let offset = min(max(margin, width - menuWidth - margin), max(margin, center - menuWidth / 2))
+        return MenuView(state: state, tracker: tracker, hasPair: dogs.count > 1, alignment: .center)
             .frame(width: menuWidth)
             .offset(x: offset)
             .animation(.easeInOut(duration: 0.18), value: index)
             .frame(width: width, alignment: .leading)
+    }
+}
+
+private struct PointingHandOverlay: NSViewRepresentable {
+    func makeNSView(context: Context) -> CursorView { CursorView() }
+    func updateNSView(_ view: CursorView, context: Context) {
+        view.window?.invalidateCursorRects(for: view)
+    }
+
+    final class CursorView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .pointingHand)
+        }
     }
 }
 
@@ -388,6 +410,14 @@ struct NudgeBubble: View {
         return .openRedirect(link, closeHost: nil)
     }
 
+    private func linkTooltip(_ link: NudgeLink) -> String {
+        switch link.destination {
+        case .url(let url): return url.absoluteString
+        case .libraryTranscript: return "Open in Doggo Library"
+        case .goalStep: return "Open goal step"
+        }
+    }
+
     var body: some View {
         let fill = tail == nil ? Color.white : Theme.paper
         let bottomTrailingRadius: CGFloat = tail == nil ? 4 : 16
@@ -444,18 +474,12 @@ struct NudgeBubble: View {
                     .contentShape(RoundedRectangle(cornerRadius: 9))
                 }
                 .buttonStyle(.plain)
+                .background(PointingHandOverlay())
                 .onHover { inside in
-                    guard inside != hoveringLink else { return }
                     hoveringLink = inside
-                    if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-                }
-                .onDisappear {
-                    if hoveringLink {
-                        hoveringLink = false
-                        NSCursor.pop()
-                    }
                 }
                 .accessibilityLabel(link.label)
+                .help(linkTooltip(link))
             }
             HStack(spacing: 6) {
                 Spacer()
@@ -509,6 +533,7 @@ struct NudgeBubble: View {
 struct MenuView: View {
     @ObservedObject var state: AppState
     @ObservedObject var tracker: ActivityTracker
+    var hasPair: Bool = true
     var alignment: Alignment
 
     var body: some View {
@@ -519,26 +544,77 @@ struct MenuView: View {
     }
 
     private var actions: some View {
-        VStack(alignment: alignment.horizontal, spacing: 7) {
+        VStack(alignment: .leading, spacing: 6) {
             if tracker.walk == nil {
-                option("Walk me", dark: true) { state.startFocusWalk() }
+                option("Focus walk · 25m", systemImage: "figure.walk", dark: true) { state.startFocusWalk() }
             } else {
-                option("End walk", dark: true) { state.endFocusWalk() }
+                option("End focus walk", systemImage: "stop.circle", dark: true) { state.endFocusWalk() }
             }
-            option("Stretch break") { state.perform(.coachBreak) }
-            option("Paste transcript") { state.startPaste() }
+            option("Suggest next action", systemImage: "sparkles") { state.suggestGoalAction() }
+            option(hasPair ? "Playtime!" : "Zoomies!", systemImage: "pawprint.fill") {
+                state.triggerPairPlay(nil, force: true)
+            }
+            HStack(spacing: 6) {
+                compactOption("Today", systemImage: "chart.bar") { state.perform(.openWarden) }
+                compactOption("Goals", systemImage: "flag") { state.perform(.openGoals) }
+            }
         }
+        .padding(.vertical, 4)
     }
 
-    private func option(_ title: String, dark: Bool = false, action: @escaping () -> Void) -> some View {
+    private func option(_ title: String, systemImage: String, dark: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 13, weight: dark ? .semibold : .medium))
-                .padding(.horizontal, 16)
-                .frame(minHeight: 36)
-                .foregroundStyle(dark ? Color.white : Theme.ink)
-                .background(Capsule().fill(dark ? Theme.ink : Color.white).shadow(color: .black.opacity(0.22), radius: 8, y: 4))
-                .contentShape(Capsule())
+            HStack(spacing: 8) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .frame(width: 15, alignment: .center)
+                    .foregroundStyle(dark ? Color.white.opacity(0.92) : Theme.trail)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.system(size: 12.5, weight: dark ? .semibold : .medium))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 13)
+            .frame(maxWidth: .infinity, minHeight: 34)
+            .foregroundStyle(dark ? Color.white : Theme.ink)
+            .background(
+                Capsule()
+                    .fill(dark ? Theme.ink : Color.white)
+                    .shadow(color: .black.opacity(0.20), radius: 8, y: 3)
+            )
+            .overlay {
+                if !dark {
+                    Capsule().strokeBorder(Theme.line.opacity(0.9), lineWidth: 1)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func compactOption(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Theme.trail)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: 34)
+            .foregroundStyle(Theme.ink)
+            .background(
+                Capsule()
+                    .fill(Color.white)
+                    .shadow(color: .black.opacity(0.20), radius: 8, y: 3)
+            )
+            .overlay {
+                Capsule().strokeBorder(Theme.line.opacity(0.9), lineWidth: 1)
+            }
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -721,6 +797,12 @@ struct DailyTodoDock: View {
                 .scrollIndicators(.hidden)
             }
             addField
+            if let error = todos.storageError {
+                Text(error)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+            }
         }
         .padding(10)
         .background {
@@ -818,6 +900,7 @@ private struct DockCalendar: View {
     @ObservedObject var sync: CalendarSync
     @State private var month = Date()
     @State private var draft = ""
+    @State private var pendingRemovalID: String?
 
     private var calendar: Calendar { Calendar.current }
     private var syncedEvents: [CalendarSync.SyncedEvent] { sync.events(on: events.selected) }
@@ -873,6 +956,12 @@ private struct DockCalendar: View {
                     .frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18, alignment: .leading)
             }
             addField
+            if let error = events.storageError ?? sync.lastError {
+                Text(error)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+            }
             if !sync.isAuthorized {
                 syncBanner
             }
@@ -886,7 +975,13 @@ private struct DockCalendar: View {
             sync.refreshAuthorizationStatus()
             sync.loadMonth(month)
         }
-        .onChange(of: events.selected) { _, _ in draft = "" }
+        .onChange(of: events.selected) { _, next in
+            draft = ""
+            pendingRemovalID = nil
+            if !calendar.isDate(next, equalTo: month, toGranularity: .month) {
+                month = next
+            }
+        }
         .onChange(of: month) { _, next in sync.loadMonth(next) }
     }
 
@@ -998,7 +1093,25 @@ private struct DockCalendar: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let url = event.meetingURL {
+            if pendingRemovalID == event.id {
+                HStack(spacing: 4) {
+                    Button("Cancel") { pendingRemovalID = nil }
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Theme.muted)
+                        .buttonStyle(.plain)
+                    Button("Delete") {
+                        pendingRemovalID = nil
+                        _ = sync.removeEvent(event)
+                    }
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.red, in: Capsule())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Confirm delete \(event.title)")
+                }
+            } else if let url = event.meetingURL, GoalLink.isSafeWebURL(url) {
                 Button { NSWorkspace.shared.open(url) } label: {
                     Image(systemName: "video.fill")
                         .font(.system(size: 9, weight: .semibold))
@@ -1010,7 +1123,7 @@ private struct DockCalendar: View {
                 .help("Join \(event.title)")
                 .accessibilityLabel("Join \(event.title)")
             } else if event.isEditable {
-                Button { _ = sync.removeEvent(event) } label: {
+                Button { pendingRemovalID = event.id } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(Theme.faint)

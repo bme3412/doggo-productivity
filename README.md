@@ -1,19 +1,20 @@
 # Doggo, an ambient dog copilot for your Mac
 
-A small animated dog that lives in the bottom-right corner of your screen.
+A small animated dog (or pair of dogs) that lives on your desktop.
 
-- **Companion:** wakes with a stretch, greets you on your first session of the day, and gets drowsy late at night. He perks up for a code editor, covers his eyes during long distractions, and wags when he notices you closed a distracting tab.
-- **Warden:** tracks time online, sites visited and time per site. When you've been on a distracting site for a while, he **sighs** (15 min), wants to **play fetch** (20 min, "that was a 2-mile run") and finally **barks** and closes the tab (30 min). Thresholds, your running pace and the list of distracting sites are all in Settings.
-- **Archivist** organizes transcripts into an overview, practical takeaways, timed sections, and to-dos. Review the summary before filing it in the **Library**, where you can also search by text, browse by topic, and ask questions with cited answers.
-- **Coach:** checks in about posture, stretching, and water. He reminds you to stand every hour at your Mac and suggests a walk after two hours.
+- **Companion:** wakes with a stretch, greets you on your first session of the day, plays spontaneously with a buddy dog, and gets drowsy late at night. Perks up for a code editor, covers his eyes during long distractions, and wags when you close a distracting tab.
+- **Warden:** tracks time online, sites visited, and time per site. When you've been on a distracting site for a while, he **sighs** (15 min), wants to **play fetch** (20 min, "that was a 2-mile run"), and finally **barks** and closes the tab (30 min). Thresholds, focus goals, and distracting sites are configurable in Settings.
+- **Archivist:** organizes transcripts into an overview, practical takeaways, timed sections, and to-dos. Review the summary before filing it in the **Library**, where you can search by text (SQLite FTS5), browse by topic or YouTube channel, highlight passages, and ask questions with cited answers.
+- **Coach:** checks in about posture, stretching, and water, reminds you to stand every hour at your Mac, and suggests a walk after two hours.
+- **Calendar & Daily To-dos:** optional companion docks beneath the dogs for quick daily tasks and a synced Apple/Google Calendar view with meeting heads-up bubbles and post-meeting follow-up prompts.
 
-Everything is stored locally in `~/Library/Application Support/Pip/`. Doggo sends the relevant transcript or goal details to Anthropic when you ask him to organize a transcript, answer a library question, or suggest goal steps.
+Everything is stored locally in `~/Library/Application Support/Pip/`. Doggo sends the relevant transcript or goal details to Anthropic when you ask him to organize a transcript, answer a library question, or suggest goal steps. If you opt into Claude-tailored distraction redirects in Settings, crossing a daily distraction threshold also sends the active distracting site, daily totals, goals, and library summaries (and optionally today’s to-dos and calendar events if you also opt into sharing personal context).
 
 ## Requirements
 
 - macOS 14 (Sonoma) or newer
 - Xcode, or just the command-line tools: `xcode-select --install`
-- An Anthropic API key (for the Archivist). Screen-time tracking works without one.
+- An Anthropic API key (optional — used for the Archivist, Library Q&A, Goal step suggestions, and opt-in Claude distraction redirects). Screen-time tracking, Calendar, To-dos, and local redirects work without one.
 
 ## Build and run
 
@@ -25,62 +26,81 @@ open Doggo.app
 
 Move `Doggo.app` to `/Applications` to keep an installed copy. Add Doggo under System Settings › General › Login Items to start it at login.
 
+### Running tests
+
+```bash
+swift run DoggoSelfTest
+```
+
 ## First run
 
-1. A paw icon appears in the menu bar, and the dog appears in the bottom-right corner.
-2. Open **Settings** from the paw menu and paste your API key. It's saved in your Keychain.
+1. A paw icon appears in the menu bar, and the dogs appear in the bottom-right corner.
+2. Open **Settings** from the paw menu and paste your API key (saved in your macOS Keychain, or read from `ANTHROPIC_API_KEY`).
 3. Switch to a browser. When macOS asks, allow Doggo to control the browser so he can read the active tab’s address. You can update that permission under System Settings › Privacy & Security › Automation › Doggo.
-4. To see the moods without waiting 20 minutes: paw menu › **Try a mood** › Sigh / Fetch / Bark.
+4. To preview moods or nudges without waiting: paw menu › **Try a mood** › Sigh / Fetch / Bark / Goal redirect / Pair play.
 
 ## Using it
 
-- **Click either dog** for a menu above that dog with **Next step**, the current role’s action, and the role switch underneath. **Drag** the dogs to move them and **hover** to pet them. Linger behind an ear to scratch it.
-- Open **My Dogs › Manage dogs** from the paw menu to choose Classic Doggo, the black dog, or both. You can also add up to two photos or crop two dogs from a shared photo and adjust their illustrations. When two dogs are on the desktop, choose which gives reminders and high fives. Photo processing and storage stay on your Mac.
-- With two dogs on the desktop, each has its own idle routine and animation pace. The other dog joins a focus walk just after the guide.
-- **Next step** shows your current goal step and links to **Goals**. **Set a goal** takes its place until you add a goal. You can also open **Goals** from the paw menu to write your own steps or ask Doggo for suggestions. Pick one next step and set a one-time check-in if you want one. Mark a step done and click the guide’s raised paw for a high five.
-- **Goal reminders** in Settings lets you set weekday and weekend hours for your guide’s speech bubbles. The defaults are 5–9 p.m. on weekdays and 9 a.m.–9 p.m. on weekends, in your Mac’s local time. Doggo can suggest one saved step per day while you’re active. Time estimates help Doggo choose a step that fits. Scheduled check-ins wait for an available window and can be postponed for an hour.
-- **Personas** are available from the dog or paw menu. Click the current persona in the dog’s menu to cycle through Warden, Coach, and Archivist.
-- **Walk me** in Warden or the paw menu’s **Screen Time** group starts a 25-minute focus walk. Doggo trots beside the countdown and redirects distracting active tabs in Chrome, Safari, Arc, Brave, or Edge with macOS Automation permission. You can end the walk early from either menu.
-- The paw menu’s **Screen Time** group shows **Today** and the **Weekly report**. The report shows time online, top sites, your longest focus stretch, and the comparison with last week. Warden brings it on Sundays after 6 p.m. local time while you're at your Mac.
-- Open **Screen Time › Websites** from the paw menu to compare visit counts and time spent. Search for a site, sort by visits or time, and select a site to see its daily breakdown. The Today and Weekly report panels also show visits for top sites.
-- **Stretch break** in Coach resets your desk timer and gives Doggo a stretch. Find **Coach reminders** in the paw menu.
-- **Focus goals** in Settings let you convert time on distracting sites into units you care about. For example, add French practice with Duolingo lessons at 20 minutes each. The weekly report also keeps the running comparison.
-- Open **My Dogs › Accessories** from the paw menu to see your focus streak and wear earned items. A day counts after 25 minutes of tracked focus. The Trail bandana unlocks after 7 days in a row and the brass tag after 14. Doggo’s mood also changes with the balance of focus and distraction across the past week.
-- Use **Paste transcript** in the Library, as the Archivist action, or from the paw menu. Press **Organize transcript**, review the title, summary, and topic, then **File transcript**.
-- Choose **YouTube** when filing a video transcript. A public video link can fill in the channel, or you can type a name or choose an existing channel. Each channel has its own folder under **YouTube** in the sidebar. Use **Change folder** in the transcript’s actions menu to refile it.
-- In the Library, timed captions read as paragraphs. Use **Jump to** or click a section timestamp to open the matching part of the transcript. Select text in either the summary or transcript and click **Highlight** to save it. Open **Highlights** to jump back to your selections.
+- **Click either dog** for a menu above that dog with **Next step**, **Suggest next action**, **Walk me**, **Stretch break**, **Paste transcript**, **Today**, and **Library**. **Drag** the dogs to move them (position persists across restarts) and **hover** to pet them. Linger behind an ear to scratch it.
+- **To-do** and **Calendar** toggles sit right under the dogs to open compact dock cards for today’s tasks and calendar schedule.
+- Open **My Dogs › Manage dogs** from the paw menu to choose Classic Doggo, the black dog, or both. You can also add up to two photos or crop two dogs from a shared photo and adjust their illustrations. Photo processing and storage (`dogs/*.jpg`) stay on your Mac.
+- **Goals & Next step:** open **Goals** from the paw menu to write your own steps or ask Doggo for suggestions. Pick a next step, attach links, and set one-time check-ins. Mark a step done and click the guide’s raised paw for a high five.
+- **Goal reminders** in Settings lets you set weekday and weekend hours for your guide’s speech bubbles (defaults: 5–9 p.m. weekdays, 9 a.m.–9 p.m. weekends). Scheduled check-ins wait for an available window and can be postponed for an hour without suppressing automatic daily suggestions.
+- **Walk me** starts a 25-minute focus walk. Doggo trots beside the countdown and redirects distracting active tabs in Chrome, Safari, Arc, Brave, or Edge when macOS Automation permission is granted.
+- **Screen Time** in the paw menu shows **Today**, **Weekly report** (delivered Sundays after 6 p.m.), and **Websites** (sortable by visits or time with daily breakdowns).
+- **Accessories** under **My Dogs** tracks your focus streak (25+ minutes of tracked focus per day, including reading in Doggo Library or planning in Goals). The Trail bandana unlocks after 7 days in a row and the brass tag after 14.
+- **Library:** paste a transcript, click **Organize transcript**, review the title, summary, and topic (or YouTube channel), then **File transcript**. Select text in either the summary or transcript to save highlights and jump directly to timestamps.
 
 ## How the tracking works
 
-Every 5 seconds Doggo checks the frontmost app. For supported browsers he asks for the active tab's URL and counts the time against that site. No input for 2 minutes counts as away. A distraction streak is time on sites in your distracting list, with a one-minute grace period for leaving. Focus time counts active time away from those sites. Reports use Monday through Sunday and read existing daily activity files. Focus stretches and accessory progress use focus data recorded by this version. Daily stats are saved as JSON in `~/Library/Application Support/Pip/activity/`.
+Every 5 seconds Doggo checks the frontmost app. For supported browsers he asks for the active tab's URL off the main thread and counts time against that site. No input for 2 minutes counts as away. A distraction streak is time on sites in your distracting list, with a one-minute grace period for leaving. Focus time counts active time away from those sites (including time spent in Doggo’s Library and Goals windows). Reports use Monday through Sunday and save daily JSON files in `~/Library/Application Support/Pip/activity/`.
 
-Doggo counts a visit when he sees a site become active. Returning to a site after switching to another site or app, or after being away, counts again. Reloading or browsing consecutive pages on the same host continues the visit. Older activity files show time recorded before visit counting was added. A `+` marks a count that covers only part of the displayed time.
+Doggo counts a visit when a site becomes active. Returning after switching apps/sites or being away counts again; reloading or browsing consecutive pages on the same host continues the visit.
 
 ## Project layout
 
 ```
-Sources/Pip/
-  DoggoApp.swift        App entry, floating panel, menu-bar item, windows
-  AppState.swift        Moods, nudges, persona, archivist draft
-  DogView.swift         The animated dog (SwiftUI Canvas, 30 fps)
-  DogAppearance.swift   Saved dog profiles, desktop selection, and guide
-  DogPhotoImport.swift  Local photo recognition, cropping, and coat colors
-  MyDogsView.swift      Photo review and illustration editing
-  CompanionView.swift   Speech bubble, menu, panel shell
-  Panels.swift          Warden stats, paste box, review form
-  ActivityTracker.swift Screen-time tracking + streak thresholds
-  FocusHistory.swift    Focus goals, streaks, weekly reports and Coach timings
-  Goals.swift           Goal plans, next steps, check-ins, and Claude suggestions
-  GoalsView.swift       Goal editing, suggestion review, and the next-step panel
-  CompanionPanels.swift Walk progress, reports, accessories and Coach UI
-  BrowserBridge.swift   AppleScript: read / close the active tab
-  ClaudeClient.swift    Anthropic Messages API
-  Transcript.swift      Record model + organize / answer prompts
-  LibraryStore.swift    SQLite + FTS5 storage and search
-  LibraryView.swift     Library browser, search, and questions
-  TranscriptReader.swift Summary, timed transcript, and saved highlights
-  TranscriptImportView.swift Paste, organize, review, and file a transcript
-  SettingsView.swift    API key, thresholds, distracting sites
+Sources/
+  DoggoMain/
+    main.swift              Executable entry point
+  Pip/ (DoggoCore)
+    DoggoApp.swift          App setup, floating panel, menu-bar item, windows
+    AppState.swift          Moods, nudges, rollover, pair play, archivist draft
+    DogView.swift           Animated dog renderer (SwiftUI Canvas)
+    PairPlay.swift          Two-dog interplay animations and choreography
+    DogAppearance.swift     Saved dog profiles, photo files, desktop selection
+    DogPhotoImport.swift    Local photo recognition, cropping, and coat colors
+    MyDogsView.swift        Photo review and illustration editing
+    CompanionView.swift     Speech bubble, menu, to-do & calendar docks
+    CompanionPanels.swift   Walk progress, reports, accessories, Coach UI
+    Panels.swift            Warden stats, paste box, review form
+    WindowStyle.swift       Shared window styling and palette
+    Prefs.swift             UserDefaults settings and Keychain API key helper
+    ActivityTracker.swift   Screen-time tracking, visit counting, streaks
+    WebsiteActivity.swift   Site visit/time aggregation and daily breakdowns
+    WebsitesView.swift      Websites explorer window
+    FocusHistory.swift      Focus goals, streaks, weekly reports, Coach timings
+    DistractionRedirect.swift Time-aware local & opt-in Claude redirect engine
+    DailyTodos.swift        Daily to-do persistence and midnight rollover
+    CalendarEvents.swift    Local calendar event persistence and day index
+    CalendarSync.swift      EventKit calendar sync, meeting links, briefings
+    Goals.swift             Goal plans, links, next steps, check-ins
+    GoalsView.swift         Goal editing, suggestion review, next-step panel
+    GoalReminderSchedule.swift Weekday/weekend reminder window math
+    BrowserBridge.swift     Background AppleScript runner for browser tabs
+    ClaudeClient.swift      Anthropic Messages API client
+    Transcript.swift        Transcript model + organize / Q&A prompts
+    TranscriptFiling.swift  YouTube channel lookup and filing helpers
+    TranscriptParagraphs.swift Caption paragraphing and UTF-16 projection
+    TranscriptTimecode.swift Timecode parsing helpers
+    TranscriptReader.swift  Summary, timed transcript, and saved highlights
+    TranscriptImportView.swift Paste, organize, review, and file workflow
+    LibraryStore.swift      SQLite + FTS5 storage and search
+    LibraryView.swift       Library browser, search, to-dos, and Q&A
+    SettingsView.swift      API key, thresholds, redirects, distracting sites
+Tests/
+  DoggoSelfTest/
+    main.swift              Automated test suite (run via `swift run DoggoSelfTest`)
 ```
 
 ## Notes

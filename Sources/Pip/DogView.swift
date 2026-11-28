@@ -132,6 +132,7 @@ struct DogView: View {
     var motion = DogMotion()
     var pairPose: PairDogPose? = nil
     var syncedNow: Date? = nil
+    var isPaused = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var moodStarts: [Mood: Date] = [:]
 
@@ -182,7 +183,9 @@ struct DogView: View {
                                             elapsed: pairPose.elapsed, facingRight: pairPose.facingRight)
                 renderCanvas(frame: frame, now: syncedNow)
             } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
+                let isIdleSleep = petting == nil && [.nap, .drowsy, .mopey].contains(mood)
+                let interval = isIdleSleep ? 1.0 / 10.0 : 1.0 / 30.0
+                TimelineView(.animation(minimumInterval: interval, paused: reduceMotion || isPaused)) { timeline in
                     let now = timeline.date
                     let frame = motion.frame(for: mood, changedAt: moodChangedAt, now: now, reduceMotion: reduceMotion)
                     renderCanvas(frame: frame, now: now)

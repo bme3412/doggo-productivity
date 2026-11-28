@@ -2,11 +2,12 @@ import SwiftUI
 import AppKit
 import Combine
 
-@main
-struct DoggoApp: App {
+public struct DoggoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
-    var body: some Scene {
+    public init() {}
+
+    public var body: some Scene {
         // Doggo lives in the floating panel and the menu bar.
         Settings { EmptyView() }
     }
@@ -32,7 +33,7 @@ final class FloatingPanel: NSPanel {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var state: AppState!
     private var panel: FloatingPanel!
     private var companionHost: NSHostingView<CompanionView>!
@@ -70,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         companionHost.wantsLayer = true
         companionHost.layer?.backgroundColor = .clear
         panel.contentView = companionHost
+        dogOrigin = Prefs.dogOrigin
         place(expanded: false)
         panel.orderFrontRegardless()
 
@@ -126,7 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .map(\.date)
             .removeDuplicates()
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.state.dailyTodos.rollIfNeeded() }
+            .sink { [weak self] _ in self?.state.handleDayRollover() }
             .store(in: &cancellables)
 
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
@@ -185,6 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func moveDog(to origin: NSPoint) {
         dogOrigin = origin
+        Prefs.dogOrigin = origin
         place(expanded: state.overlay != .none)
     }
 
@@ -216,7 +219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let stackHeight = graphic.height + 2 * verticalInset + dock
         let size: NSSize
         if expanded && state.overlay == .menu {
-            size = NSSize(width: compactWidth, height: stackHeight + 138)
+            size = NSSize(width: compactWidth, height: stackHeight + 176)
         } else if expanded {
             size = NSSize(width: expandedSize.width, height: expandedSize.height + dock)
         } else {
@@ -315,6 +318,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func revealCompanion() {
         guard !panel.isVisible else { return }
         panel.orderFrontRegardless()
+        state.setPanelVisible(true)
         rebuildMenu()
     }
 
@@ -360,6 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggleVisible() {
         if panel.isVisible { panel.orderOut(nil) } else { panel.orderFrontRegardless() }
+        state.setPanelVisible(panel.isVisible)
         rebuildMenu()
     }
 
@@ -424,6 +429,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             w.title = "My Dogs"
             applyWindowPalette(to: w)
             w.isReleasedWhenClosed = false
+            w.delegate = self
             w.contentMinSize = NSSize(width: 660, height: 420)
             w.contentView = NSHostingView(rootView: MyDogsView(store: state.appearance))
             w.center()
@@ -431,6 +437,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
         myDogsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow else { return }
+        if closing === myDogsWindow {
+            // Tear down the animated dog preview views so they don't tick while closed.
+            closing.contentView = nil
+            myDogsWindow = nil
+        }
     }
 
     func showSettings() {

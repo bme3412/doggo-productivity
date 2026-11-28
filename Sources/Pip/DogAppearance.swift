@@ -56,8 +56,22 @@ struct DesktopDog: Identifiable, Sendable {
 final class DogAppearance: ObservableObject {
     nonisolated static let limit = 2
 
-    private struct SavedAppearance: Codable {
+    private struct SavedAppearance {
         var profiles: [DogProfile] = []
+        var visible = DesktopDog.builtIns.map(\.id)
+        var guide: UUID?
+    }
+
+    private struct StoredProfile: Codable {
+        var id: UUID
+        var name: String
+        var look: DogLook
+        var photoFile: String?
+        var referencePhoto: Data?
+    }
+
+    private struct StoredAppearance: Codable {
+        var profiles: [StoredProfile] = []
         var visible = DesktopDog.builtIns.map(\.id)
         var guide: UUID?
     }
@@ -65,17 +79,43 @@ final class DogAppearance: ObservableObject {
     @Published private var saved = SavedAppearance()
     @Published private(set) var error: String?
     private let file: URL
+    private let photosDirectory: URL
     private var canWrite = true
 
     init(file: URL = Prefs.supportDirectory.appendingPathComponent("my-dogs.json")) {
         self.file = file
+        self.photosDirectory = file.deletingLastPathComponent().appendingPathComponent("dogs", isDirectory: true)
         guard FileManager.default.fileExists(atPath: file.path) else { return }
         do {
-            saved = try JSONDecoder().decode(SavedAppearance.self, from: Data(contentsOf: file))
+            let stored = try JSONDecoder().decode(StoredAppearance.self, from: Data(contentsOf: file))
+            var migrated = false
+            let loadedProfiles = stored.profiles.map { entry -> DogProfile in
+                let photoURL = photoFileURL(for: entry.id, customName: entry.photoFile)
+                let photoData: Data
+                if let fileData = try? Data(contentsOf: photoURL), !fileData.isEmpty {
+                    photoData = fileData
+                    if entry.referencePhoto != nil { migrated = true }
+                } else if let inline = entry.referencePhoto {
+                    photoData = inline
+                    migrated = true
+                } else {
+                    photoData = Data()
+                }
+                return DogProfile(id: entry.id, name: entry.name, look: entry.look, referencePhoto: photoData)
+            }
+            saved = SavedAppearance(profiles: loadedProfiles, visible: stored.visible, guide: stored.guide)
+            if migrated {
+                _ = commit(saved)
+            }
         } catch {
             canWrite = false
             self.error = "Doggo couldn’t read the saved dog profiles."
         }
+    }
+
+    private func photoFileURL(for id: UUID, customName: String? = nil) -> URL {
+        let name = customName.flatMap { URL(fileURLWithPath: $0).lastPathComponent } ?? "\(id.uuidString).jpg"
+        return photosDirectory.appendingPathComponent(name)
     }
 
     var profiles: [DogProfile] { saved.profiles }
@@ -143,14 +183,33 @@ final class DogAppearance: ObservableObject {
         update.profiles.removeAll { $0.id == id }
         update.visible.removeAll { $0 == id }
         if update.guide == id { update.guide = update.visible.first }
-        return commit(update)
+        guard commit(update) else { return false }
+        try? FileManager.default.removeItem(at: photoFileURL(for: id))
+        return true
     }
 
     private func commit(_ update: SavedAppearance) -> Bool {
         guard canWrite else { return false }
         do {
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(update).write(to: file, options: .atomic)
+            let fm = FileManager.default
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if update.profiles.contains(where: { !$0.referencePhoto.isEmpty }) {
+                try fm.createDirectory(at: photosDirectory, withIntermediateDirectories: true)
+            }
+            let storedProfiles: [StoredProfile] = try update.profiles.map { profile in
+                var photoFile: String? = nil
+                if !profile.referencePhoto.isEmpty {
+                    let photoURL = photoFileURL(for: profile.id)
+                    if !fm.fileExists(atPath: photoURL.path) {
+                        try profile.referencePhoto.write(to: photoURL, options: .atomic)
+                    }
+                    photoFile = photoURL.lastPathComponent
+                }
+                return StoredProfile(id: profile.id, name: profile.name, look: profile.look,
+                                     photoFile: photoFile, referencePhoto: nil)
+            }
+            let stored = StoredAppearance(profiles: storedProfiles, visible: update.visible, guide: update.guide)
+            try JSONEncoder().encode(stored).write(to: file, options: .atomic)
             saved = update
             error = nil
             return true

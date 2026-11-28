@@ -14,11 +14,18 @@ enum Strictness: Int, CaseIterable, Identifiable {
         }
     }
     var explanation: String {
+        explanation(sigh: Prefs.sighMinutes, fetch: Prefs.fetchMinutes, bark: Prefs.barkMinutes)
+    }
+
+    func explanation(sigh: Int, fetch: Int, bark: Int) -> String {
+        let clampedSigh = max(1, sigh)
+        let clampedFetch = max(fetch, clampedSigh)
+        let clampedBark = max(bark, clampedFetch)
         switch self {
         case .nap: return "Tracks screen time quietly."
-        case .sigh: return "Sighs after \(Prefs.sighMinutes) min on a distracting site."
-        case .fetch: return "Sighs at \(Prefs.sighMinutes)m and asks to play fetch at \(Prefs.fetchMinutes)m."
-        case .bark: return "Sighs at \(Prefs.sighMinutes)m, asks to play fetch at \(Prefs.fetchMinutes)m, and gives a tab-close warning at \(Prefs.barkMinutes)m."
+        case .sigh: return "Sighs after \(clampedSigh) min on a distracting site."
+        case .fetch: return "Sighs at \(clampedSigh)m and asks to play fetch at \(clampedFetch)m."
+        case .bark: return "Sighs at \(clampedSigh)m, asks to play fetch at \(clampedFetch)m, and gives a tab-close warning at \(clampedBark)m."
         }
     }
 }
@@ -26,6 +33,8 @@ enum Strictness: Int, CaseIterable, Identifiable {
 /// Thin wrapper over UserDefaults so every setting lives in one place.
 enum Prefs {
     static let d = UserDefaults.standard
+
+    static let defaultClaudeModel = "claude-sonnet-5-5"
 
     static func registerDefaults() {
         d.register(defaults: [
@@ -39,9 +48,10 @@ enum Prefs {
             "distractionVisitInterval": 3,
             "distractionMinuteInterval": 15,
             "distractionCooldownMinutes": 5,
-            "smartRedirectSuggestions": true,
+            "smartRedirectSuggestions": false,
+            "sharePersonalContextInRedirects": false,
             "minutesPerMile": 10.0,
-            "claudeModel": "claude-sonnet-5-5",
+            "claudeModel": defaultClaudeModel,
             "distracting": [
                 "reddit.com", "x.com", "twitter.com", "youtube.com", "facebook.com",
                 "instagram.com", "tiktok.com", "news.ycombinator.com"
@@ -93,13 +103,23 @@ enum Prefs {
         get { d.bool(forKey: "smartRedirectSuggestions") }
         set { d.set(newValue, forKey: "smartRedirectSuggestions") }
     }
+    static var sharePersonalContextInRedirects: Bool {
+        get { d.bool(forKey: "sharePersonalContextInRedirects") }
+        set { d.set(newValue, forKey: "sharePersonalContextInRedirects") }
+    }
     static var minutesPerMile: Double {
         get { max(4, d.double(forKey: "minutesPerMile")) }
         set { d.set(newValue, forKey: "minutesPerMile") }
     }
     static var claudeModel: String {
-        get { d.string(forKey: "claudeModel") ?? "claude-sonnet-5-5" }
-        set { d.set(newValue, forKey: "claudeModel") }
+        get {
+            let saved = d.string(forKey: "claudeModel")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return saved.isEmpty ? defaultClaudeModel : saved
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            d.set(trimmed.isEmpty ? defaultClaudeModel : trimmed, forKey: "claudeModel")
+        }
     }
     static var distractingDomains: [String] {
         get { d.stringArray(forKey: "distracting") ?? [] }
@@ -171,7 +191,34 @@ enum Prefs {
         set { d.set(newValue, forKey: "lastMorningBriefDay") }
     }
 
+    static var dogOrigin: NSPoint? {
+        get {
+            guard d.object(forKey: "dogOriginX") != nil,
+                  d.object(forKey: "dogOriginY") != nil else { return nil }
+            return NSPoint(x: d.double(forKey: "dogOriginX"), y: d.double(forKey: "dogOriginY"))
+        }
+        set {
+            if let point = newValue {
+                d.set(point.x, forKey: "dogOriginX")
+                d.set(point.y, forKey: "dogOriginY")
+            } else {
+                d.removeObject(forKey: "dogOriginX")
+                d.removeObject(forKey: "dogOriginY")
+            }
+        }
+    }
+
     /// API key: Keychain first, then the ANTHROPIC_API_KEY environment variable.
+    static var hasKeychainAPIKey: Bool {
+        if let k = Keychain.get(account: "anthropic"), !k.isEmpty { return true }
+        return false
+    }
+
+    static var hasEnvironmentAPIKey: Bool {
+        if let k = ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"], !k.isEmpty { return true }
+        return false
+    }
+
     static var apiKey: String? {
         if let k = Keychain.get(account: "anthropic"), !k.isEmpty { return k }
         if let k = ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"], !k.isEmpty { return k }
@@ -190,17 +237,21 @@ enum Prefs {
 enum Keychain {
     static let service = "com.brendan.pip"
 
-    static func set(_ value: String, account: String) {
+    @discardableResult
+    static func set(_ value: String, account: String) -> Bool {
         let base: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
-        SecItemDelete(base as CFDictionary)
-        guard !value.isEmpty else { return }
+        let deleteStatus = SecItemDelete(base as CFDictionary)
+        guard !value.isEmpty else {
+            return deleteStatus == errSecSuccess || deleteStatus == errSecItemNotFound
+        }
         var add = base
         add[kSecValueData as String] = Data(value.utf8)
-        SecItemAdd(add as CFDictionary, nil)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
     static func get(account: String) -> String? {

@@ -62,13 +62,25 @@ enum GoalLink {
         return value
     }
 
-    static func normalizeURL(_ raw: String?) -> URL? {
+    static func normalizeURL(_ raw: String?, requireHTTPS: Bool = false) -> URL? {
         guard let value = trimmed(raw) else { return nil }
         let candidate = value.contains("://") ? value : "https://\(value)"
-        guard let url = URL(string: candidate),
-              let scheme = url.scheme?.lowercased(), (scheme == "http" || scheme == "https"),
-              let host = url.host, host.contains(".") else { return nil }
+        guard let components = URLComponents(string: candidate),
+              let scheme = components.scheme?.lowercased(),
+              (requireHTTPS ? scheme == "https" : (scheme == "http" || scheme == "https")),
+              components.user == nil, components.password == nil,
+              let host = components.host, !host.isEmpty, host.contains("."),
+              let url = components.url else { return nil }
         return url
+    }
+
+    static func isSafeWebURL(_ url: URL, requireHTTPS: Bool = false) -> Bool {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let scheme = components.scheme?.lowercased(),
+              (requireHTTPS ? scheme == "https" : (scheme == "http" || scheme == "https")),
+              components.user == nil, components.password == nil,
+              let host = components.host, !host.isEmpty else { return false }
+        return true
     }
 
     static func displayLabel(for url: URL, customLabel: String? = nil) -> String {

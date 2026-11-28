@@ -104,6 +104,7 @@ final class AppState: ObservableObject {
     @Published private(set) var accessory = Prefs.accessory
     @Published private(set) var report: WeeklyReport?
     @Published private(set) var remindedGoalStep: GoalStepReference?
+    @Published private(set) var animationsPaused = false
     @Published var dock: CompanionDock?
     @Published var pendingTodoDraft: String?
 
@@ -150,6 +151,8 @@ final class AppState: ObservableObject {
     private var streakCheck: (day: String, qualified: Bool)?
     private var runwayNotified: Set<String> = []
     private var wrapNotified: Set<String> = []
+    private var panelVisible = true
+    private var sessionActive = true
 
     init() {
         tracker = ActivityTracker()
@@ -217,6 +220,8 @@ final class AppState: ObservableObject {
         bubbleTask?.cancel()
         switch action {
         case .dismiss:
+            redirectTask?.cancel()
+            redirectTask = nil
             overlay = .none
         case .snooze(let minutes):
             tracker.snooze(minutes: minutes)
@@ -264,7 +269,9 @@ final class AppState: ObservableObject {
             react(.wag, for: 2.5)
         case .joinMeeting(let url):
             overlay = .none
-            NSWorkspace.shared.open(url)
+            if GoalLink.isSafeWebURL(url) {
+                NSWorkspace.shared.open(url)
+            }
             react(.celebrate, for: 3)
         case .meetingReady:
             overlay = .none
@@ -284,7 +291,9 @@ final class AppState: ObservableObject {
             switch link.destination {
             case .url(let url):
                 overlay = .none
-                NSWorkspace.shared.open(url)
+                if GoalLink.isSafeWebURL(url) {
+                    NSWorkspace.shared.open(url)
+                }
                 react(.celebrate, for: 3)
             case .libraryTranscript(let id):
                 overlay = .none
@@ -312,12 +321,37 @@ final class AppState: ObservableObject {
 
     // MARK: - Daily routine and reactions
 
+    func setPanelVisible(_ visible: Bool) {
+        panelVisible = visible
+        if !visible { cancelPairPlay() }
+        updateAnimationPause()
+    }
+
+    func handleDayRollover(at date: Date = Date()) {
+        runwayNotified.removeAll()
+        wrapNotified.removeAll()
+        dailyTodos.rollIfNeeded(now: date)
+        calendarEvents.rollDayIfNeeded(now: date)
+        calendarSync.reload()
+    }
+
+    private func updateAnimationPause() {
+        let paused = !panelVisible || !sessionActive
+        if animationsPaused != paused {
+            animationsPaused = paused
+        }
+    }
+
     func sessionBecameActive() {
+        sessionActive = true
+        updateAnimationPause()
         tracker.setSessionActive(true)
         if markFirstGreeting(at: Date()) { react(.excited, for: 5) }
     }
 
     func sessionBecameInactive() {
+        sessionActive = false
+        updateAnimationPause()
         cancelPairPlay()
         tracker.setSessionActive(false)
         previousBundle = nil
@@ -326,6 +360,8 @@ final class AppState: ObservableObject {
     }
 
     func wokeUp() {
+        sessionActive = true
+        updateAnimationPause()
         tracker.setSessionActive(true)
         let firstGreeting = markFirstGreeting(at: Date()) || reaction == .excited
         react(.stretch, for: 3, then: firstGreeting ? .excited : nil)
@@ -359,7 +395,14 @@ final class AppState: ObservableObject {
         isLate = evening != nil
         isDoomscrolling = sample.isDistracting && tracker.streakSeconds >= Double(Prefs.sighMinutes) * 60
         if sample.closedDistraction {
-            if case .bubble(let nudge) = overlay, case .closeTab = nudge.primary.action { perform(.dismiss) }
+            if case .bubble(let nudge) = overlay {
+                switch nudge.primary.action {
+                case .closeTab, .openRedirect(_, closeHost: .some):
+                    perform(.dismiss)
+                default:
+                    break
+                }
+            }
             tracker.resetStreak()
             react(.wag, for: 4)
         } else if let bundle = sample.bundleID, bundle != previousBundle,
@@ -474,7 +517,9 @@ final class AppState: ObservableObject {
     }
 
     private func showGoalReminder(_ next: NextGoalStep, at date: Date, scheduled: Bool) {
-        Prefs.lastGoalReminderDay = ActivityTracker.dayString(date)
+        if !scheduled {
+            Prefs.lastGoalReminderDay = ActivityTracker.dayString(date)
+        }
         let text = [next.step.title, next.step.estimateLabel].compactMap { $0 }.joined(separator: "\n")
         let action = scheduled ? "checks in on \(next.goalTitle)" : "suggests a step for \(next.goalTitle)"
         let secondary: (String, NudgeAction) = scheduled ? ("In an hour", .postponeGoalCheckIn(next.reference)) : ("Not today", .dismiss)
@@ -626,6 +671,7 @@ final class AppState: ObservableObject {
                                     primary: ("Close tab and go", .closeTab(e.host)),
                                     secondary: ("5 more min (logged)", .snooze(5))))
         case .bark:
+            barkTask?.cancel()
             overlay = .bubble(Nudge(mood: .bark, action: "barks",
                                     text: "\(e.minutes) minutes on \(e.host). Woof. I’m closing this tab in 60 seconds.",
                                     primary: ("Close it now", .closeTab(e.host)),
@@ -711,7 +757,8 @@ final class AppState: ObservableObject {
     }
 
     private var canStartRandomPairPlay: Bool {
-        overlay == .none
+        !animationsPaused
+            && overlay == .none
             && tracker.walk == nil
             && reaction == nil
             && pairPlay == nil
@@ -733,9 +780,32 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Ask the dogs right now for a time-aware goal, workout, or study action.
+    func suggestGoalAction() {
+        let host = tracker.streakHost.flatMap { $0 == tracker.currentKey ? $0 : nil }
+        let siteVisits = host.flatMap { tracker.today.siteVisits?[$0]?.count } ?? 0
+        let siteSeconds = host.flatMap { tracker.today.sites[$0] } ?? 0
+        let visits = tracker.today.distractingVisits(matching: Prefs.isDistracting)
+        let seconds = tracker.today.distractingSeconds(matching: Prefs.isDistracting)
+        let event = DistractionThresholdEvent(
+            trigger: .visits,
+            host: host,
+            currentSiteVisits: siteVisits,
+            currentSiteSeconds: siteSeconds,
+            totalVisits: visits,
+            totalSeconds: seconds,
+            date: Date(),
+            isDemo: true
+        )
+        redirectTask?.cancel()
+        redirectTask = nil
+        overlay = .none
+        _ = handleDistractionThreshold(event)
+    }
+
     /// Preview a time-aware goal redirect speech bubble immediately.
     func demoGoalRedirect() {
-        let host = tracker.streakHost
+        let host = tracker.streakHost.flatMap { $0 == tracker.currentKey ? $0 : nil }
         let siteVisits = host.flatMap { tracker.today.siteVisits?[$0]?.count } ?? 0
         let siteSeconds = host.flatMap { tracker.today.sites[$0] } ?? 0
         let visits = max(Prefs.distractionVisitInterval, tracker.today.distractingVisits(matching: Prefs.isDistracting))
@@ -759,9 +829,24 @@ final class AppState: ObservableObject {
 
     @discardableResult
     private func handleDistractionThreshold(_ event: DistractionThresholdEvent) -> Bool {
-        guard tracker.walk == nil else { return false }
+        guard event.isDemo || tracker.walk == nil else { return false }
         if !event.isDemo {
             guard overlay == .none, redirectTask == nil else { return false }
+        }
+
+        let expectedOverlay: Overlay
+        if event.isDemo, Prefs.smartRedirectSuggestions, Prefs.apiKey != nil {
+            let thinking = Overlay.bubble(Nudge(
+                mood: .alert,
+                action: "thinks of a good next step",
+                text: "Looking over your goals and schedule…",
+                hasTail: true,
+                primary: ("Cancel", .dismiss)
+            ))
+            overlay = thinking
+            expectedOverlay = thinking
+        } else {
+            expectedOverlay = .none
         }
 
         let plans = goalBook.plans
@@ -785,8 +870,8 @@ final class AppState: ObservableObject {
             )
             guard !Task.isCancelled, let self else { return }
             self.redirectTask = nil
-            guard self.tracker.walk == nil else { return }
-            if !event.isDemo, self.overlay != .none { return }
+            guard event.isDemo || self.tracker.walk == nil else { return }
+            guard self.overlay == expectedOverlay else { return }
 
             self.recentRedirectKeys.removeAll { $0 == suggestion.candidateKey }
             self.recentRedirectKeys.insert(suggestion.candidateKey, at: 0)

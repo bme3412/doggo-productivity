@@ -4,7 +4,9 @@ struct SettingsView: View {
     @ObservedObject var state: AppState
     @ObservedObject var calendarSync: CalendarSync
     @State private var apiKey = ""
-    @State private var hasKey = Prefs.apiKey != nil
+    @State private var hasKeychainKey = Prefs.hasKeychainAPIKey
+    @State private var hasEnvKey = Prefs.hasEnvironmentAPIKey
+    @State private var keychainError: String?
     @State private var model = Prefs.claudeModel
     @State private var sigh = Prefs.sighMinutes
     @State private var fetch = Prefs.fetchMinutes
@@ -14,6 +16,7 @@ struct SettingsView: View {
     @State private var minuteInterval = Prefs.distractionMinuteInterval
     @State private var cooldownMinutes = Prefs.distractionCooldownMinutes
     @State private var smartRedirects = Prefs.smartRedirectSuggestions
+    @State private var sharePersonalContext = Prefs.sharePersonalContextInRedirects
     @State private var pace = Prefs.minutesPerMile
     @State private var domains = Prefs.distractingDomains.joined(separator: "\n")
     @State private var goals = Prefs.focusGoals
@@ -70,8 +73,16 @@ struct SettingsView: View {
                     Toggle("Tailor suggestions with Claude", isOn: $smartRedirects)
                         .toggleStyle(.switch).labelsHidden()
                 }
+                if smartRedirects {
+                    LabeledContent("Share today’s to-dos and calendar") {
+                        Toggle("Share today’s to-dos and calendar", isOn: $sharePersonalContext)
+                            .toggleStyle(.switch).labelsHidden()
+                    }
+                }
             }
-            Text("Triggers on whichever daily threshold hits first — visits or total wasted minutes — alongside Warden’s continuous streak reminders. Uses your saved goal links and study library first, with optional Claude tailoring when an API key is set.")
+            Text(smartRedirects
+                 ? "Triggers on whichever daily threshold hits first — visits or total wasted minutes. When Claude tailoring is on, crossing a threshold automatically sends the current distracting site, daily totals, goals, and library summaries to Anthropic\(sharePersonalContext ? ", plus today’s open to-dos and calendar events" : "")."
+                 : "Triggers on whichever daily threshold hits first — visits or total wasted minutes — alongside Warden’s continuous streak reminders. Uses your saved goal links and study library locally unless you turn on Claude tailoring.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -92,28 +103,38 @@ struct SettingsView: View {
 
     private var claudeSettings: some View {
         card("Claude") {
-            SecureField(hasKey ? "Paste a new key to replace the saved one" : "Anthropic API key (sk-ant-…)", text: $apiKey)
+            SecureField(hasKeychainKey ? "Paste a new key to replace the saved one" : "Anthropic API key (sk-ant-…)", text: $apiKey)
             HStack {
                 Button("Save key") {
-                    Keychain.set(apiKey.trimmingCharacters(in: .whitespacesAndNewlines), account: "anthropic")
-                    apiKey = ""
-                    hasKey = Prefs.apiKey != nil
+                    let ok = Keychain.set(apiKey.trimmingCharacters(in: .whitespacesAndNewlines), account: "anthropic")
+                    keychainError = ok ? nil : "Couldn’t save key to Keychain."
+                    if ok { apiKey = "" }
+                    hasKeychainKey = Prefs.hasKeychainAPIKey
+                    hasEnvKey = Prefs.hasEnvironmentAPIKey
                 }
-                .disabled(apiKey.trimmingCharacters(in: .whitespaces).isEmpty)
-                if hasKey {
+                .disabled(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if hasKeychainKey {
                     Button("Remove key", role: .destructive) {
-                        Keychain.set("", account: "anthropic")
-                        hasKey = Prefs.apiKey != nil
+                        let ok = Keychain.set("", account: "anthropic")
+                        keychainError = ok ? nil : "Couldn’t remove key from Keychain."
+                        hasKeychainKey = Prefs.hasKeychainAPIKey
+                        hasEnvKey = Prefs.hasEnvironmentAPIKey
                     }
                 }
                 Spacer()
-                Text(hasKey ? "Key stored in your Keychain" : "No key yet").font(.caption).foregroundStyle(.secondary)
+                Text(hasKeychainKey
+                     ? "Key stored in your Keychain"
+                     : (hasEnvKey ? "Using ANTHROPIC_API_KEY env var" : "No key yet"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let keychainError {
+                Text(keychainError).font(.caption).foregroundStyle(.red)
             }
             Divider()
             LabeledContent("Model") {
                 TextField("Model", text: $model).labelsHidden().frame(width: 225)
             }
-            Text("Get a key at console.anthropic.com. Doggo sends the content needed for transcript organization, library questions, or goal suggestions when you request that action.")
+            Text("Get a key at console.anthropic.com. Doggo sends the content needed when you organize a transcript, ask a library question, request goal suggestions, or enable Claude-tailored distraction redirects above.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -128,7 +149,7 @@ struct SettingsView: View {
                 .labelsHidden()
                 .frame(width: 225)
             }
-            Text(state.level.explanation)
+            Text(state.level.explanation(sigh: sigh, fetch: fetch, bark: bark))
                 .font(.caption).foregroundStyle(.secondary)
             Divider()
             reminderThreshold("Sigh after", minutes: $sigh, range: 1...120)
@@ -288,15 +309,26 @@ struct SettingsView: View {
     }
 
     private func save() {
-        Prefs.claudeModel = model.trimmingCharacters(in: .whitespaces)
-        Prefs.sighMinutes = sigh
-        Prefs.fetchMinutes = max(fetch, sigh)
-        Prefs.barkMinutes = max(bark, fetch)
+        let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedModel = trimmedModel.isEmpty ? Prefs.defaultClaudeModel : trimmedModel
+        model = resolvedModel
+        Prefs.claudeModel = resolvedModel
+
+        let clampedSigh = max(1, sigh)
+        let clampedFetch = max(fetch, clampedSigh)
+        let clampedBark = max(bark, clampedFetch)
+        sigh = clampedSigh
+        fetch = clampedFetch
+        bark = clampedBark
+        Prefs.sighMinutes = clampedSigh
+        Prefs.fetchMinutes = clampedFetch
+        Prefs.barkMinutes = clampedBark
         Prefs.distractionRedirectsEnabled = redirectsEnabled
         Prefs.distractionVisitInterval = visitInterval
         Prefs.distractionMinuteInterval = minuteInterval
         Prefs.distractionCooldownMinutes = cooldownMinutes
         Prefs.smartRedirectSuggestions = smartRedirects
+        Prefs.sharePersonalContextInRedirects = sharePersonalContext
         Prefs.minutesPerMile = pace
         Prefs.goalReminders = goalReminders
         Prefs.distractingDomains = domains

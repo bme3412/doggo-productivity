@@ -207,6 +207,12 @@ struct LibraryView: View {
                 }
                 .padding(.top, 3)
             }
+            if let error = store.storageError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .padding(.top, 4)
+            }
         }
         .padding(11)
         .font(.callout)
@@ -248,25 +254,33 @@ struct LibraryView: View {
         .accessibilityAddTraits(filter == choice ? .isSelected : [])
     }
 
+    private struct OpenTodoItem: Identifiable {
+        let record: TranscriptRecord
+        let index: Int
+        let text: String
+        var id: String { "\(record.id)-\(index)" }
+    }
+
     private var todoList: some View {
         let open = visible.flatMap { record in
-            record.todos.filter { !record.doneTodos.contains($0) }.map { (record, $0) }
+            record.todos.enumerated().compactMap { index, todo in
+                record.doneTodos.contains(todo) ? nil : OpenTodoItem(record: record, index: index, text: todo)
+            }
         }
         return List {
             if open.isEmpty { Text("No open to-dos.").foregroundStyle(.secondary) }
-            ForEach(Array(open.enumerated()), id: \.offset) { _, pair in
-                let (record, todo) = pair
+            ForEach(open) { item in
                 HStack(alignment: .top, spacing: 8) {
                     Button {
-                        var updated = record
-                        updated.doneTodos.append(todo)
+                        var updated = item.record
+                        updated.doneTodos.append(item.text)
                         store.update(updated)
                     } label: { Image(systemName: "circle") }
                         .buttonStyle(.borderless)
                         .accessibilityLabel("Mark done")
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(todo).fixedSize(horizontal: false, vertical: true)
-                        Button(record.title) { openTranscript(record.id) }
+                        Text(item.text).fixedSize(horizontal: false, vertical: true)
+                        Button(item.record.title) { openTranscript(item.record.id) }
                             .buttonStyle(.link).font(.caption)
                     }
                 }

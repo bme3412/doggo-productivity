@@ -16,31 +16,49 @@ final class CalendarEvents: ObservableObject {
 
     static let limitPerDay = 8
 
-    @Published private(set) var events: [Event] = []
+    @Published private(set) var events: [Event] = [] {
+        didSet { eventsByDay = Dictionary(grouping: events, by: \.day) }
+    }
+    @Published private(set) var storageError: String?
     @Published var selected = Calendar.current.startOfDay(for: Date())
 
     private let file: URL
     private var canWrite = true
+    private var eventsByDay: [String: [Event]] = [:]
+    private var lastTodayKey = ActivityTracker.dayString(Date())
 
     init(file: URL = Prefs.supportDirectory.appendingPathComponent("calendar-events.json")) {
         self.file = file
-        if let data = try? Data(contentsOf: file),
-           let saved = try? JSONDecoder().decode(Saved.self, from: data) {
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        do {
+            let saved = try JSONDecoder().decode(Saved.self, from: Data(contentsOf: file))
             events = saved.events
+            eventsByDay = Dictionary(grouping: saved.events, by: \.day)
+        } catch {
+            canWrite = false
+            storageError = "Doggo couldn’t read your saved calendar events."
         }
     }
 
+    func rollDayIfNeeded(now: Date = Date()) {
+        let todayKey = ActivityTracker.dayString(now)
+        guard todayKey != lastTodayKey else { return }
+        if ActivityTracker.dayString(selected) == lastTodayKey {
+            selected = Calendar.current.startOfDay(for: now)
+        }
+        lastTodayKey = todayKey
+    }
+
     func events(on day: Date) -> [Event] {
-        let key = ActivityTracker.dayString(day)
-        return events.filter { $0.day == key }
+        eventsByDay[ActivityTracker.dayString(day)] ?? []
     }
 
     func hasEvent(on day: Date) -> Bool {
-        let key = ActivityTracker.dayString(day)
-        return events.contains { $0.day == key }
+        !(eventsByDay[ActivityTracker.dayString(day)]?.isEmpty ?? true)
     }
 
     func add(_ title: String, on day: Date) {
+        guard canWrite else { return }
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, events(on: day).count < Self.limitPerDay else { return }
         events.append(Event(day: ActivityTracker.dayString(day), title: title))
@@ -48,7 +66,7 @@ final class CalendarEvents: ObservableObject {
     }
 
     func remove(_ id: UUID) {
-        guard events.contains(where: { $0.id == id }) else { return }
+        guard canWrite, events.contains(where: { $0.id == id }) else { return }
         events.removeAll { $0.id == id }
         save()
     }
@@ -56,9 +74,11 @@ final class CalendarEvents: ObservableObject {
     private func save() {
         guard canWrite else { return }
         do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(Saved(events: events)).write(to: file, options: .atomic)
+            storageError = nil
         } catch {
-            canWrite = false
+            storageError = "Couldn’t save calendar events. Will retry on next change."
         }
     }
 }

@@ -36,6 +36,7 @@ final class DailyTodos: ObservableObject {
     static let limit = 20
 
     @Published private(set) var items: [Item] = []
+    @Published private(set) var storageError: String?
     private let file: URL
     private var day: String
     private var canWrite = true
@@ -54,15 +55,22 @@ final class DailyTodos: ObservableObject {
     init(file: URL = Prefs.supportDirectory.appendingPathComponent("daily-todos.json")) {
         self.file = file
         day = ActivityTracker.dayString(Date())
-        if let data = try? Data(contentsOf: file),
-           let saved = try? JSONDecoder().decode(Saved.self, from: data) {
-            day = saved.day
-            items = saved.items
+        if FileManager.default.fileExists(atPath: file.path) {
+            do {
+                let saved = try JSONDecoder().decode(Saved.self, from: Data(contentsOf: file))
+                day = saved.day
+                items = saved.items
+            } catch {
+                canWrite = false
+                storageError = "Doggo couldn’t read your saved to-dos."
+                return
+            }
         }
         rollIfNeeded()
     }
 
     func rollIfNeeded(now: Date = Date()) {
+        guard canWrite else { return }
         let today = ActivityTracker.dayString(now)
         guard today != day else { return }
         day = today
@@ -71,6 +79,7 @@ final class DailyTodos: ObservableObject {
     }
 
     func add(_ title: String) {
+        guard canWrite else { return }
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, items.count < Self.limit else { return }
         items.append(Item(title: title))
@@ -78,7 +87,7 @@ final class DailyTodos: ObservableObject {
     }
 
     func toggle(_ id: UUID) {
-        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        guard canWrite, let index = items.firstIndex(where: { $0.id == id }) else { return }
         var updated = items
         updated[index].done.toggle()
         if updated[index].done { updated[index].pinned = false }
@@ -87,7 +96,7 @@ final class DailyTodos: ObservableObject {
     }
 
     func togglePin(_ id: UUID) {
-        guard let index = items.firstIndex(where: { $0.id == id }), !items[index].done else { return }
+        guard canWrite, let index = items.firstIndex(where: { $0.id == id }), !items[index].done else { return }
         var updated = items
         updated[index].pinned.toggle()
         items = updated
@@ -95,13 +104,13 @@ final class DailyTodos: ObservableObject {
     }
 
     func remove(_ id: UUID) {
-        guard items.contains(where: { $0.id == id }) else { return }
+        guard canWrite, items.contains(where: { $0.id == id }) else { return }
         items.removeAll { $0.id == id }
         save()
     }
 
     func clearDone() {
-        guard items.contains(where: \.done) else { return }
+        guard canWrite, items.contains(where: \.done) else { return }
         items.removeAll { $0.done }
         save()
     }
@@ -109,9 +118,11 @@ final class DailyTodos: ObservableObject {
     private func save() {
         guard canWrite else { return }
         do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(Saved(day: day, items: items)).write(to: file, options: .atomic)
+            storageError = nil
         } catch {
-            canWrite = false
+            storageError = "Couldn’t save to-dos. Will retry on next change."
         }
     }
 }

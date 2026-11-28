@@ -58,6 +58,15 @@ struct TranscriptParagraphs {
     private static let sentenceBreak = try! NSRegularExpression(
         pattern: #"[.!?。！？]+["”’')\]]*(?=\s+["“‘']?\p{Lu})"#
     )
+    private static let trailingClosers = CharacterSet(charactersIn: "\"'”’)]»」』】）")
+    private static let sentenceEnders = CharacterSet(charactersIn: ".!?。！？")
+
+    static func endsWithSentencePunctuation(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: trailingClosers)
+        guard let lastScalar = trimmed.unicodeScalars.last else { return false }
+        return sentenceEnders.contains(lastScalar)
+    }
 
     init(source: String, chapters: [Chapter]) {
         // This was the string displayed before the reading layout changed. Saved selections use its UTF-16 offsets.
@@ -191,8 +200,7 @@ struct TranscriptParagraphs {
                     paragraphLength += content.length
                 }
                 if content.length > 0 {
-                    let last = original.character(at: NSMaxRange(content) - 1)
-                    sentenceEnded = last == 46 || last == 63 || last == 33
+                    sentenceEnded = TranscriptParagraphs.endsWithSentencePunctuation(original.substring(with: content))
                 }
                 pendingHeading = followingHeading
             }

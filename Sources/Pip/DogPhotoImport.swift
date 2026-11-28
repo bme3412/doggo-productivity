@@ -109,6 +109,8 @@ enum DogPhotoImport {
         }
     }
 
+    private static let ciContext = CIContext()
+
     private static func foreground(in image: CGImage) -> CGImage? {
         let request = VNGenerateForegroundInstanceMaskRequest()
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
@@ -118,7 +120,7 @@ enum DogPhotoImport {
               let buffer = try? observation.generateMaskedImage(ofInstances: observation.allInstances,
                                                                 from: handler, croppedToInstancesExtent: true) else { return nil }
         let masked = CIImage(cvPixelBuffer: buffer)
-        return CIContext().createCGImage(masked, from: masked.extent)
+        return ciContext.createCGImage(masked, from: masked.extent)
     }
 
     private struct ColorBucket {

@@ -24,6 +24,7 @@ private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.sel
 final class LibraryStore: ObservableObject {
     @Published private(set) var records: [TranscriptRecord] = []
     @Published private(set) var categories: [CategoryCount] = []
+    @Published private(set) var storageError: String?
 
     var youtubeFolders: [YouTubeFolder] { YouTubeFolder.sections(for: records) }
 
@@ -31,6 +32,7 @@ final class LibraryStore: ObservableObject {
 
     init(url: URL = Prefs.supportDirectory.appendingPathComponent("library.sqlite")) {
         if sqlite3_open(url.path, &db) != SQLITE_OK {
+            storageError = "Doggo couldn’t open the library database."
             print("Doggo could not open the library at \(url.path)")
             return
         }
@@ -65,25 +67,43 @@ final class LibraryStore: ObservableObject {
     // MARK: - Reading
 
     func reload() {
+        guard db != nil else { return }
         var out: [TranscriptRecord] = []
+        var skipped = 0
         query("SELECT id, created_at, data FROM transcripts ORDER BY created_at DESC") { stmt in
             let id = sqlite3_column_int64(stmt, 0)
             let created = sqlite3_column_double(stmt, 1)
             guard let json = LibraryStore.text(stmt, 2),
-                  var r = try? JSONDecoder().decode(TranscriptRecord.self, from: Data(json.utf8)) else { return }
+                  var r = try? JSONDecoder().decode(TranscriptRecord.self, from: Data(json.utf8)) else {
+                skipped += 1
+                return
+            }
             r.id = id
             r.createdAt = Date(timeIntervalSince1970: created)
             out.append(r)
         }
         records = out
+        storageError = skipped > 0
+            ? "Skipped \(skipped) unreadable transcript \(skipped == 1 ? "entry" : "entries")."
+            : nil
+        refreshCategories()
+    }
 
-        var cats: [CategoryCount] = []
-        query("SELECT category, subcategory, COUNT(*) FROM transcripts GROUP BY category, subcategory ORDER BY category, subcategory") { stmt in
-            cats.append(CategoryCount(category: LibraryStore.text(stmt, 0) ?? "",
-                                      subcategory: LibraryStore.text(stmt, 1) ?? "",
-                                      count: Int(sqlite3_column_int(stmt, 2))))
+    private func refreshCategories() {
+        var counts: [String: CategoryCount] = [:]
+        for record in records {
+            let key = record.category + "\u{0000}" + record.subcategory
+            if var existing = counts[key] {
+                existing.count += 1
+                counts[key] = existing
+            } else {
+                counts[key] = CategoryCount(category: record.category, subcategory: record.subcategory, count: 1)
+            }
         }
-        categories = cats
+        categories = counts.values.sorted { a, b in
+            if a.category != b.category { return a.category < b.category }
+            return a.subcategory < b.subcategory
+        }
     }
 
     func rawText(for id: Int64) -> String {
@@ -97,7 +117,7 @@ final class LibraryStore: ObservableObject {
     // MARK: - Writing
 
     func insert(_ record: TranscriptRecord) -> Int64? {
-        guard let data = try? JSONEncoder().encode(record) else { return nil }
+        guard db != nil, let data = try? JSONEncoder().encode(record) else { return nil }
         var id: Int64 = 0
         let saved = transaction {
             guard run("INSERT INTO transcripts(created_at, category, subcategory, data, raw) VALUES (?, ?, ?, ?, ?)",
@@ -111,13 +131,18 @@ final class LibraryStore: ObservableObject {
                 }
         }
         guard saved else { return nil }
-        reload()
+        var stored = record
+        stored.id = id
+        stored.rawText = ""
+        let insertionIndex = records.firstIndex { $0.createdAt <= stored.createdAt } ?? records.endIndex
+        records.insert(stored, at: insertionIndex)
+        refreshCategories()
         return id
     }
 
     @discardableResult
     func update(_ record: TranscriptRecord) -> Bool {
-        guard let data = try? JSONEncoder().encode(record) else { return false }
+        guard db != nil, let data = try? JSONEncoder().encode(record) else { return false }
         let id = record.id
         guard transaction({
             run("UPDATE transcripts SET category = ?, subcategory = ?, data = ? WHERE id = ?",
@@ -127,18 +152,26 @@ final class LibraryStore: ObservableObject {
                 && run("DELETE FROM transcripts_fts WHERE rowid = ?", bind: [.int(id)])
                 && indexDocument(id: id, record: record, body: rawText(for: id))
         }) else { return false }
-        reload()
+        if let index = records.firstIndex(where: { $0.id == id }) {
+            records[index] = record
+        } else {
+            reload()
+            return true
+        }
+        refreshCategories()
         return true
     }
 
     @discardableResult
     func delete(id: Int64) -> Bool {
+        guard db != nil else { return false }
         guard transaction({
             run("DELETE FROM transcripts WHERE id = ?", bind: [.int(id)])
                 && run("DELETE FROM transcripts_fts WHERE rowid = ?", bind: [.int(id)])
                 && run("DELETE FROM chunks_fts WHERE transcript_id = ?", bind: [.int(id)])
         }) else { return false }
-        reload()
+        records.removeAll { $0.id == id }
+        refreshCategories()
         return true
     }
 
@@ -197,7 +230,8 @@ final class LibraryStore: ObservableObject {
     // MARK: - Search
 
     private static let stopwords: Set<String> = [
-        "a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "about", "what", "which", "who",
+        "a", "an", "am", "as", "at", "by", "he", "if", "no", "so", "up", "us", "we",
+        "the", "and", "or", "of", "to", "in", "on", "for", "about", "what", "which", "who",
         "how", "why", "when", "is", "are", "was", "were", "do", "does", "did", "i", "me", "my", "have",
         "has", "had", "saved", "say", "said", "tell", "with", "that", "this", "it", "any", "anything", "be"
     ]
@@ -206,7 +240,7 @@ final class LibraryStore: ObservableObject {
     static func ftsQuery(_ question: String) -> String? {
         let words = question.lowercased()
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { $0.count > 2 && !stopwords.contains($0) }
+            .filter { $0.count >= 2 && !stopwords.contains($0) }
         guard !words.isEmpty else { return nil }
         return words.map { "\"\($0)\"*" }.joined(separator: " OR ")
     }
@@ -215,7 +249,7 @@ final class LibraryStore: ObservableObject {
         guard let q = LibraryStore.ftsQuery(text) else { return [] }
         var ids: [Int64] = []
         // Scope matches to the current fields, including when opening an older index.
-        query("SELECT rowid FROM transcripts_fts WHERE transcripts_fts MATCH ? ORDER BY bm25(transcripts_fts, 5.0, 3.0, 1.0, 1.0) LIMIT 50",
+        query("SELECT rowid FROM transcripts_fts WHERE transcripts_fts MATCH ? ORDER BY bm25(transcripts_fts, 5.0, 3.0, 1.0) LIMIT 50",
               bind: [.text("{title summary body}: (\(q))")]) { stmt in ids.append(sqlite3_column_int64(stmt, 0)) }
         return ids
     }

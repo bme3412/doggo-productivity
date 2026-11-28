@@ -139,6 +139,7 @@ struct TranscriptReader: View {
     var onSelect: (Int64) -> Void
 
     @State private var tab: ReaderTab = .summary
+    @State private var summaryDocument: ReaderDocument?
     @State private var transcript: ReaderDocument?
     @State private var highlights: [TranscriptHighlight] = []
     @State private var selection: NSRange?
@@ -149,7 +150,7 @@ struct TranscriptReader: View {
 
     private var document: ReaderDocument? {
         switch tab {
-        case .summary: return .summary(record)
+        case .summary: return summaryDocument ?? .summary(record)
         case .transcript: return transcript
         case .highlights: return nil
         }
@@ -170,7 +171,13 @@ struct TranscriptReader: View {
             titleCard
             readingCard
         }
-        .onAppear { highlights = store.highlights(for: record.id) }
+        .onAppear {
+            highlights = store.highlights(for: record.id)
+            if summaryDocument == nil { summaryDocument = .summary(record) }
+        }
+        .onChange(of: record) { _, updated in
+            summaryDocument = .summary(updated)
+        }
         .sheet(isPresented: $changingFolder) {
             RefileTranscriptView(record: record, library: store, onSave: onSelect)
         }
