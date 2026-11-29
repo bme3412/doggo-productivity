@@ -189,7 +189,7 @@ private enum LibraryPhoneMirror {
         for entry in entries {
             try Task.checkCancellation()
             let id = String(entry.record.id)
-            let fingerprint = "1:" + Data(SHA256.hash(data: try encoder.encode(entry))).base64EncodedString()
+            let fingerprint = "\(LibraryReadingPDF.version):" + Data(SHA256.hash(data: try encoder.encode(entry))).base64EncodedString()
             let asset = manifest.files[id] ?? Manifest.File(name: filename(for: entry.record), fingerprint: nil)
             let destination = folder.appendingPathComponent(asset.name)
             let exists = try hasRegularFile(at: destination)
