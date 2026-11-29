@@ -29,8 +29,10 @@ final class LibraryStore: ObservableObject {
     var youtubeFolders: [YouTubeFolder] { YouTubeFolder.sections(for: records) }
 
     private var db: OpaquePointer?
+    private let onSave: (() -> Void)?
 
-    init(url: URL = Prefs.supportDirectory.appendingPathComponent("library.sqlite")) {
+    init(url: URL = Prefs.supportDirectory.appendingPathComponent("library.sqlite"), onSave: (() -> Void)? = nil) {
+        self.onSave = onSave
         if sqlite3_open(url.path, &db) != SQLITE_OK {
             storageError = "Doggo couldn’t open the library database."
             print("Doggo could not open the library at \(url.path)")
@@ -137,6 +139,7 @@ final class LibraryStore: ObservableObject {
         let insertionIndex = records.firstIndex { $0.createdAt <= stored.createdAt } ?? records.endIndex
         records.insert(stored, at: insertionIndex)
         refreshCategories()
+        onSave?()
         return id
     }
 
@@ -154,11 +157,11 @@ final class LibraryStore: ObservableObject {
         }) else { return false }
         if let index = records.firstIndex(where: { $0.id == id }) {
             records[index] = record
+            refreshCategories()
         } else {
             reload()
-            return true
         }
-        refreshCategories()
+        onSave?()
         return true
     }
 
@@ -172,6 +175,7 @@ final class LibraryStore: ObservableObject {
         }) else { return false }
         records.removeAll { $0.id == id }
         refreshCategories()
+        onSave?()
         return true
     }
 
@@ -193,13 +197,19 @@ final class LibraryStore: ObservableObject {
     }
 
     func addHighlight(_ highlight: TranscriptHighlight, to transcriptID: Int64) -> Bool {
-        run("INSERT INTO transcript_highlights VALUES (?, ?, ?, ?, ?, ?)",
-            bind: [.text(highlight.id.uuidString), .int(transcriptID), .text(highlight.part.rawValue),
-                   .int(Int64(highlight.range.location)), .int(Int64(highlight.range.length)), .text(highlight.text)])
+        guard run("INSERT INTO transcript_highlights VALUES (?, ?, ?, ?, ?, ?)",
+                  bind: [.text(highlight.id.uuidString), .int(transcriptID), .text(highlight.part.rawValue),
+                         .int(Int64(highlight.range.location)), .int(Int64(highlight.range.length)), .text(highlight.text)]) else {
+            return false
+        }
+        onSave?()
+        return true
     }
 
     func removeHighlight(_ id: UUID) -> Bool {
-        run("DELETE FROM transcript_highlights WHERE id = ?", bind: [.text(id.uuidString)])
+        guard run("DELETE FROM transcript_highlights WHERE id = ?", bind: [.text(id.uuidString)]) else { return false }
+        onSave?()
+        return true
     }
 
     private func indexDocument(id: Int64, record: TranscriptRecord, body: String) -> Bool {

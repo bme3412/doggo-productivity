@@ -2,6 +2,7 @@ import Foundation
 
 #if DEBUG
 @testable import DoggoCore
+import PDFKit
 
 @main
 enum DoggoSelfTestRunner {
@@ -30,6 +31,7 @@ enum DoggoSelfTestRunner {
         testURLSafety()
         testTranscriptParagraphs()
         testLibraryStoreAndFTS()
+        await testLibraryPhoneSync()
         testDailyTodosPersistenceAndRollover()
         testCalendarEventsAndParsing()
         testCalendarMonthAndEventCoverage()
@@ -40,6 +42,76 @@ enum DoggoSelfTestRunner {
 
         print("DoggoSelfTest: \(passed) passed, \(failed) failed")
         if failed > 0 { exit(1) }
+    }
+
+    @MainActor
+    private static func testLibraryPhoneSync() async {
+        let fm = FileManager.default
+        let directory = fm.temporaryDirectory.appendingPathComponent("DoggoPhoneSync-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: directory) }
+        do {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            let database = directory.appendingPathComponent("library.sqlite")
+            let sync = LibraryPhoneSync(databaseURL: database)
+            let store = LibraryStore(url: database, onSave: sync.refresh)
+            var record = TranscriptRecord(title: "Initial item", source: "", sourceType: "talk",
+                                          summary: "Reading summary", category: "Test", subcategory: "",
+                                          keyIdeas: [], chapters: [], todos: [], wordCount: 3)
+            record.rawText = "This transcript is searchable."
+            guard let initialID = store.insert(record) else {
+                expect(false, "Phone sync fixture saved before enabling")
+                return
+            }
+            expect(sync.status == .off && sync.folder == nil, "Phone sync starts disabled")
+            expect(sync.enable(in: directory), "Phone sync remembers the selected folder")
+
+            func waitForUpdate() async -> LibraryPhoneSync.Status {
+                for _ in 0..<200 where sync.status == .updating {
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+                if case .failed(let error) = sync.status { print("Phone sync fixture: \(error)") }
+                return sync.status
+            }
+
+            let seeded = await waitForUpdate()
+            expect(seeded == .updated(1), "Phone sync exports existing items on setup")
+            guard let folder = sync.folder else { return }
+            let firstPDF = folder.appendingPathComponent("Initial item (\(initialID)).pdf")
+            let initialPDFText = PDFDocument(url: firstPDF)?.string ?? ""
+            expect(initialPDFText.contains("Reading summary") && initialPDFText.contains("This transcript is searchable."),
+                   "Phone PDF contains the overview and selectable transcript text")
+
+            let unrelated = folder.appendingPathComponent("Unrelated.txt")
+            try Data("Keep this file".utf8).write(to: unrelated)
+            record.title = "New item"
+            guard let newID = store.insert(record) else {
+                expect(false, "Phone sync fixture saves a new item")
+                return
+            }
+            let highlight = TranscriptHighlight(id: UUID(), part: .summary, range: NSRange(location: 0, length: 7),
+                                                text: "A saved highlight")
+            expect(store.addHighlight(highlight, to: initialID), "Phone sync fixture saves a highlight")
+            let updated = await waitForUpdate()
+            expect(updated == .updated(2), "New saves automatically trigger a phone sync")
+            let newPDF = folder.appendingPathComponent("New item (\(newID)).pdf")
+            expect(PDFDocument(url: newPDF)?.string?.contains("New item") == true, "The new item gets its own PDF")
+            expect(PDFDocument(url: firstPDF)?.string?.contains("A saved highlight") == true,
+                   "Saving a highlight refreshes its existing PDF")
+
+            expect(store.delete(id: newID), "Phone sync fixture deletes a transcript")
+            let deleted = await waitForUpdate()
+            expect(deleted == .updated(1) && !fm.fileExists(atPath: newPDF.path),
+                   "Deleting a transcript removes its managed copy")
+            expect(fm.fileExists(atPath: unrelated.path), "Phone sync preserves unrelated files")
+            expect(LibraryPhoneSync(databaseURL: database).folder == folder, "Phone sync is configured after restart")
+
+            sync.disable()
+            record.title = "After disabling"
+            expect(store.insert(record) != nil && sync.status == .off, "Saving after disabling leaves phone sync off")
+            expect(LibraryPhoneSync(databaseURL: database).folder == nil, "Turning off phone sync persists")
+        } catch {
+            expect(false, "Phone sync fixture threw \(error.localizedDescription)")
+        }
     }
 
     private static func testURLSafety() {

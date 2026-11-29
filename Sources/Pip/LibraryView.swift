@@ -137,6 +137,7 @@ struct LibraryView: View {
                 }
 
             Spacer(minLength: 8)
+            LibraryPhoneSyncControl(sync: state.phoneLibrary)
             Button { state.startPaste() } label: {
                 Label("Paste transcript", systemImage: "plus")
             }
@@ -373,6 +374,82 @@ struct LibraryView: View {
             } catch {
                 answer = error.localizedDescription
             }
+        }
+    }
+}
+
+private struct LibraryPhoneSyncControl: View {
+    @ObservedObject var sync: LibraryPhoneSync
+    @State private var showing = false
+    @State private var pickerError: String?
+
+    var body: some View {
+        Button { showing.toggle() } label: {
+            Label("iPhone Sync", systemImage: sync.folder == nil ? "iphone" : "icloud")
+        }
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("iPhone Sync").font(.headline)
+                Text("Read your Library PDFs in Files › iCloud Drive on your iPhone. Doggo updates the folder after saves.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                status
+                if let pickerError { Text(pickerError).font(.caption).foregroundStyle(.red) }
+                HStack(spacing: 8) {
+                    Button(sync.folder == nil ? "Choose iCloud Folder…" : "Change Folder…", action: chooseFolder)
+                    if let folder = sync.folder {
+                        Button("Open Folder") { NSWorkspace.shared.open(folder) }
+                        Button("Update Now", action: sync.refresh)
+                            .disabled(sync.status == .updating)
+                    }
+                }
+                if sync.folder != nil {
+                    Button("Turn Off iPhone Sync") { sync.disable() }
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(16)
+            .frame(width: 340, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        switch sync.status {
+        case .off:
+            EmptyView()
+        case .updating:
+            ProgressView("Updating Library…").controlSize(.small)
+        case .updated(let count):
+            Label(count == 1 ? "1 PDF ready" : "\(count) PDFs ready", systemImage: "checkmark.icloud")
+                .font(.callout)
+                .foregroundStyle(LibraryColors.accent)
+        case .failed(let message):
+            Text(message).font(.caption).foregroundStyle(.red)
+        }
+    }
+
+    private func chooseFolder() {
+        showing = false
+        pickerError = nil
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.prompt = "Turn On Sync"
+        panel.message = "Choose iCloud Drive or a folder inside it. Doggo creates a Doggo Library folder there."
+        panel.directoryURL = sync.folder?.deletingLastPathComponent() ?? LibraryPhoneSync.iCloudDrive
+        panel.begin { choice in
+            guard choice == .OK, let folder = panel.url else { return }
+            let targetPath = folder.resolvingSymlinksInPath().pathComponents
+            let iCloudPath = LibraryPhoneSync.iCloudDrive.resolvingSymlinksInPath().pathComponents
+            if targetPath.starts(with: iCloudPath) {
+                sync.enable(in: folder)
+            } else {
+                pickerError = "Choose a folder in iCloud Drive to read your Library on iPhone."
+            }
+            showing = true
         }
     }
 }

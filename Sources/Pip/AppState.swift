@@ -120,6 +120,7 @@ final class AppState: ObservableObject {
 
     let tracker: ActivityTracker
     let library: LibraryStore
+    let phoneLibrary: LibraryPhoneSync
     let goalBook: GoalBook
     let appearance: DogAppearance
     let dailyTodos: DailyTodos
@@ -156,7 +157,10 @@ final class AppState: ObservableObject {
 
     init() {
         tracker = ActivityTracker()
-        library = LibraryStore()
+        let libraryURL = Prefs.supportDirectory.appendingPathComponent("library.sqlite")
+        let phone = LibraryPhoneSync(databaseURL: libraryURL)
+        phoneLibrary = phone
+        library = LibraryStore(url: libraryURL, onSave: phone.refresh)
         goalBook = GoalBook()
         appearance = DogAppearance()
         dailyTodos = DailyTodos()
@@ -166,6 +170,7 @@ final class AppState: ObservableObject {
         tracker.onDistractionThreshold = { [weak self] event in self?.handleDistractionThreshold(event) ?? false }
         tracker.onSample = { [weak self] sample in self?.handleActivity(sample) }
         tracker.onWalkFinished = { [weak self] in self?.walkFinished() }
+        phone.refresh()
         refreshFocusHistory(at: Date())
         if accessory.requiredDays > bestFocusStreak { accessory = .classic }
         updateMood()

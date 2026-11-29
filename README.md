@@ -10,6 +10,8 @@ A small animated dog (or pair of dogs) that lives on your desktop.
 
 Everything is stored locally in `~/Library/Application Support/Pip/`. Doggo sends the relevant transcript or goal details to Anthropic when you ask him to organize a transcript, answer a library question, or suggest goal steps. If you opt into Claude-tailored distraction redirects in Settings, crossing a daily distraction threshold also sends the active distracting site, daily totals, goals, and library summaries (and optionally today’s to-dos and calendar events if you also opt into sharing personal context).
 
+If you turn on Library iPhone Sync, Doggo writes a PDF copy of each Library item to a folder you choose in iCloud Drive. The PDFs include summaries, highlights, chapters, to-dos, and full transcripts.
+
 ## Requirements
 
 - macOS 14 (Sonoma) or newer
@@ -51,6 +53,7 @@ swift run DoggoSelfTest
 - **Screen Time** in the paw menu shows **Today**, **Weekly report** (delivered Sundays after 6 p.m.), and **Websites** (sortable by visits or time with daily breakdowns).
 - **Accessories** under **My Dogs** tracks your focus streak (25+ minutes of tracked focus per day, including reading in Doggo Library or planning in Goals). The Trail bandana unlocks after 7 days in a row and the brass tag after 14.
 - **Library:** paste a transcript, click **Organize transcript**, review the title, summary, and topic (or YouTube channel), then **File transcript**. Select text in either the summary or transcript to save highlights and jump directly to timestamps.
+- In **Library › iPhone Sync**, choose a location in iCloud Drive. Doggo updates the **Doggo Library** folder after saves. Open it on your iPhone under **Files › iCloud Drive**.
 
 ## How the tracking works
 
