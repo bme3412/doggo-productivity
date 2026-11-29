@@ -57,15 +57,12 @@ struct CompanionView: View {
     /// Gap between the dogs and the dock buttons underneath them.
     static let dockSpacing: CGFloat = 8
 
-    static func dockBlock(dock: CompanionDock?, itemCount: Int, eventCount: Int, showsSyncBanner: Bool) -> CGFloat {
-        dockSpacing + DailyTodoDock.height(dock: dock, itemCount: itemCount, eventCount: eventCount, showsSyncBanner: showsSyncBanner)
+    static func dockBlock(dock: CompanionDock?, itemCount: Int) -> CGFloat {
+        dockSpacing + DailyTodoDock.height(dock: dock, itemCount: itemCount)
     }
 
     private var dockBlock: CGFloat {
-        let day = calendarEvents.selected
-        let eventCount = calendarSync.events(on: day).count + calendarEvents.events(on: day).count
-        return Self.dockBlock(dock: state.dock, itemCount: dailyTodos.items.count,
-                              eventCount: eventCount, showsSyncBanner: !calendarSync.isAuthorized)
+        Self.dockBlock(dock: state.dock, itemCount: dailyTodos.items.count)
     }
 
     private var overlayPadding: CGFloat {
@@ -99,9 +96,12 @@ struct CompanionView: View {
     /// Dogs, then the switches underneath them. To-dos and the calendar open on request.
     private var dogStack: some View {
         let count = appearance.visibleDogs.count
-        let width = DogView.groupSize(count: count).width
-        let dockLeading = min(max(0, DogView.visualMidX(count: count) - DailyTodoDock.width / 2),
-                              max(0, width - DailyTodoDock.width))
+        let dogWidth = DogView.groupSize(count: count).width
+        let dockWidth = DailyTodoDock.width(for: state.dock)
+        let width = max(dogWidth, dockWidth)
+        let dogLeading = alignment.horizontal == .trailing ? width - dogWidth : 0
+        let dockLeading = min(max(0, dogLeading + DogView.visualMidX(count: count) - dockWidth / 2),
+                              width - dockWidth)
         return VStack(alignment: .leading, spacing: Self.dockSpacing) {
             dogs
                 .overlay(alignment: .topLeading) {
@@ -117,6 +117,7 @@ struct CompanionView: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { state.dogTapped() }
                 .help(state.mood == .highFive ? "Click the raised paw for a high five." : "Click for Doggo’s menu. Hover by his ear to scratch.")
+                .padding(.leading, dogLeading)
             DailyTodoDock(state: state, todos: dailyTodos, events: calendarEvents, calendarSync: calendarSync)
                 .padding(.leading, dockLeading)
         }
@@ -622,14 +623,12 @@ struct MenuView: View {
 
 /// Switches under the dogs. The to-do list and calendar open only while selected.
 struct DailyTodoDock: View {
-    static let width: CGFloat = 210
+    private static let compactWidth: CGFloat = 210
     static let buttonHeight: CGFloat = 36
     static let buttonGap: CGFloat = 8
     static let rowHeight: CGFloat = 28
     static let maxRows = 5
     static let shadowRoom: CGFloat = 8
-    static let maxEventRows = 3
-    static let eventRowHeight: CGFloat = 36
 
     @ObservedObject var state: AppState
     @ObservedObject var todos: DailyTodos
@@ -644,21 +643,17 @@ struct DailyTodoDock: View {
         return 20 + header + list + 8 + 30
     }
 
-    /// Month grid, then the selected day's date and its saved events.
-    static func calendarCardHeight(eventCount: Int, showsSyncBanner: Bool) -> CGFloat {
-        let rows = min(max(eventCount, 0), maxEventRows)
-        let list: CGFloat = rows == 0 ? (8 + 18) : (8 + CGFloat(rows) * eventRowHeight)
-        let banner: CGFloat = showsSyncBanner ? (8 + 26) : 0
-        return 204 + 8 + 52 + list + 8 + 30 + banner
+    static func width(for dock: CompanionDock?) -> CGFloat {
+        dock == .calendar ? DockCalendar.width : compactWidth
     }
 
-    static func height(dock: CompanionDock?, itemCount: Int, eventCount: Int, showsSyncBanner: Bool) -> CGFloat {
+    static func height(dock: CompanionDock?, itemCount: Int) -> CGFloat {
         var total = buttonHeight
         switch dock {
         case .todos:
             total += buttonGap + cardHeight(itemCount: itemCount)
         case .calendar:
-            total += buttonGap + calendarCardHeight(eventCount: eventCount, showsSyncBanner: showsSyncBanner)
+            total += buttonGap + DockCalendar.height
         case nil:
             break
         }
@@ -683,7 +678,7 @@ struct DailyTodoDock: View {
                 DockCalendar(events: events, sync: calendarSync)
             }
         }
-        .frame(width: Self.width)
+        .frame(width: Self.width(for: state.dock))
         .padding(.bottom, Self.shadowRoom)
         .onAppear {
             todos.rollIfNeeded()
@@ -894,340 +889,8 @@ private struct TodoRowView: View {
     }
 }
 
-/// Month grid shown under the dogs while Calendar is selected.
-private struct DockCalendar: View {
-    @ObservedObject var events: CalendarEvents
-    @ObservedObject var sync: CalendarSync
-    @State private var month = Date()
-    @State private var draft = ""
-    @State private var pendingRemovalID: String?
-
-    private var calendar: Calendar { Calendar.current }
-    private var syncedEvents: [CalendarSync.SyncedEvent] { sync.events(on: events.selected) }
-    private var localEvents: [CalendarEvents.Event] { events.events(on: events.selected) }
-    private var totalCount: Int { syncedEvents.count + localEvents.count }
-
-    var body: some View {
-        let rows = min(totalCount, DailyTodoDock.maxEventRows)
-        VStack(spacing: 8) {
-            HStack(spacing: 4) {
-                shiftButton("chevron.left", by: -1, label: "Previous month")
-                Text(month.formatted(.dateTime.month(.wide).year()))
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity)
-                shiftButton("chevron.right", by: 1, label: "Next month")
-            }
-            .frame(height: 22)
-            HStack(spacing: 0) {
-                ForEach(Array(weekdaySymbols.enumerated()), id: \.offset) { _, symbol in
-                    Text(symbol)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.faint)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-            .frame(height: 16)
-            .accessibilityHidden(true)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 2) {
-                ForEach(Array(days.enumerated()), id: \.offset) { _, day in
-                    dayCell(day)
-                }
-            }
-            .frame(height: 130)
-            dayHeader
-            if rows > 0 {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(syncedEvents) { event in
-                            syncedRow(event)
-                        }
-                        ForEach(localEvents) { event in
-                            eventRow(event)
-                        }
-                    }
-                }
-                .frame(height: CGFloat(rows) * DailyTodoDock.eventRowHeight)
-                .scrollIndicators(.hidden)
-            } else {
-                Text("Nothing planned.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.faint)
-                    .frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18, alignment: .leading)
-            }
-            addField
-            if let error = events.storageError ?? sync.lastError {
-                Text(error)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.red)
-                    .lineLimit(2)
-            }
-            if !sync.isAuthorized {
-                syncBanner
-            }
-        }
-        .padding(10)
-        .background {
-            RoundedRectangle(cornerRadius: 14).fill(Color.white)
-                .shadow(color: .black.opacity(0.22), radius: 8, y: 4)
-        }
-        .onAppear {
-            sync.refreshAuthorizationStatus()
-            sync.loadMonth(month)
-        }
-        .onChange(of: events.selected) { _, next in
-            draft = ""
-            pendingRemovalID = nil
-            if !calendar.isDate(next, equalTo: month, toGranularity: .month) {
-                month = next
-            }
-        }
-        .onChange(of: month) { _, next in sync.loadMonth(next) }
-    }
-
-    private var syncBanner: some View {
-        Button {
-            if sync.status == .denied { sync.openPrivacySettings() }
-            else { sync.requestAccess() }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 10, weight: .semibold))
-                Text(sync.status == .denied ? "Allow Calendar in Settings" : "Sync Apple / Google Calendar")
-                    .font(.system(size: 11, weight: .medium))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(Theme.trail)
-            .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26)
-            .background(Theme.trail.opacity(0.1), in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var dayHeader: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(events.selected.formatted(.dateTime.weekday(.wide)))
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Theme.muted)
-                .frame(maxWidth: .infinity, minHeight: 14, maxHeight: 14, alignment: .leading)
-            Text(events.selected.formatted(.dateTime.month(.wide).day().year()))
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity, minHeight: 20, maxHeight: 20, alignment: .leading)
-            Text(dayMeta)
-                .font(.system(size: 11))
-                .foregroundStyle(Theme.faint)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: 14, maxHeight: 14, alignment: .leading)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var dayMeta: String {
-        if totalCount == 0 { return relativeDay }
-        let plan = totalCount == 1 ? "1 event" : "\(totalCount) events"
-        return "\(relativeDay) · \(plan)"
-    }
-
-    private var relativeDay: String {
-        let start = calendar.startOfDay(for: events.selected)
-        let today = calendar.startOfDay(for: Date())
-        let days = calendar.dateComponents([.day], from: today, to: start).day ?? 0
-        switch days {
-        case 0: return "Today"
-        case 1: return "Tomorrow"
-        case -1: return "Yesterday"
-        case let n where n > 1: return "In \(n) days"
-        default: return "\(-days) days ago"
-        }
-    }
-
-    private var addField: some View {
-        HStack(spacing: 6) {
-            DockField(text: $draft, placeholder: sync.isAuthorized ? "Add event (e.g. 3pm Sync)" : "Add an event", onSubmit: add)
-            Button(action: add) {
-                Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Theme.ink)
-                    .frame(width: 22, height: 22)
-                    .background(Theme.field, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .accessibilityLabel("Save event")
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 30)
-        .background(Theme.field, in: Capsule())
-    }
-
-    private func add() {
-        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        if sync.isAuthorized && sync.addEvent(trimmed, on: events.selected) {
-            draft = ""
-            return
-        }
-        let before = localEvents.count
-        events.add(trimmed, on: events.selected)
-        if events.events(on: events.selected).count != before { draft = "" }
-    }
-
-    private func syncedRow(_ event: CalendarSync.SyncedEvent) -> some View {
-        HStack(alignment: .center, spacing: 6) {
-            Circle()
-                .fill(Color(hex: event.colorHex))
-                .frame(width: 6, height: 6)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(event.title)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-                Text(event.timeLabel)
-                    .font(.system(size: 10))
-                    .foregroundStyle(Theme.faint)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if pendingRemovalID == event.id {
-                HStack(spacing: 4) {
-                    Button("Cancel") { pendingRemovalID = nil }
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(Theme.muted)
-                        .buttonStyle(.plain)
-                    Button("Delete") {
-                        pendingRemovalID = nil
-                        _ = sync.removeEvent(event)
-                    }
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Color.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.red, in: Capsule())
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Confirm delete \(event.title)")
-                }
-            } else if let url = event.meetingURL, GoalLink.isSafeWebURL(url) {
-                Button { NSWorkspace.shared.open(url) } label: {
-                    Image(systemName: "video.fill")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                        .frame(width: 20, height: 18)
-                        .background(Theme.trail, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .help("Join \(event.title)")
-                .accessibilityLabel("Join \(event.title)")
-            } else if event.isEditable {
-                Button { pendingRemovalID = event.id } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Theme.faint)
-                        .frame(width: 16, height: 16)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Remove \(event.title)")
-            }
-        }
-        .frame(height: DailyTodoDock.eventRowHeight)
-    }
-
-    private func eventRow(_ event: CalendarEvents.Event) -> some View {
-        HStack(alignment: .center, spacing: 6) {
-            Circle()
-                .fill(Theme.sage)
-                .frame(width: 6, height: 6)
-                .accessibilityHidden(true)
-            Text(event.title)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Theme.ink)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button { events.remove(event.id) } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(Theme.faint)
-                    .frame(width: 16, height: 16)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Remove \(event.title)")
-        }
-        .frame(height: DailyTodoDock.eventRowHeight)
-    }
-
-    private var weekdaySymbols: [String] {
-        let symbols = calendar.veryShortWeekdaySymbols
-        let start = calendar.firstWeekday - 1
-        return Array(symbols[start...] + symbols[..<start])
-    }
-
-    private var days: [Date?] {
-        guard let start = calendar.date(from: calendar.dateComponents([.year, .month], from: month)),
-              let count = calendar.range(of: .day, in: .month, for: start)?.count else { return Array(repeating: nil, count: 42) }
-        let lead = (calendar.component(.weekday, from: start) - calendar.firstWeekday + 7) % 7
-        var cells: [Date?] = Array(repeating: nil, count: lead)
-        for offset in 0..<count {
-            cells.append(calendar.date(byAdding: .day, value: offset, to: start))
-        }
-        while cells.count < 42 { cells.append(nil) }
-        return cells
-    }
-
-    private func shiftButton(_ symbol: String, by months: Int, label: String) -> some View {
-        Button {
-            if let next = calendar.date(byAdding: .month, value: months, to: month) { month = next }
-        } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Theme.ink)
-                .frame(width: 22, height: 22)
-                .background(Theme.field, in: Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-    }
-
-    @ViewBuilder
-    private func dayCell(_ day: Date?) -> some View {
-        if let day {
-            let isToday = calendar.isDateInToday(day)
-            let isSelected = calendar.isDate(day, inSameDayAs: events.selected)
-            let dotColor: Color? = sync.dotColorHex(on: day).map { Color(hex: $0) }
-                ?? (events.hasEvent(on: day) ? Theme.sage : nil)
-            Button { events.selected = calendar.startOfDay(for: day) } label: {
-                VStack(spacing: 1) {
-                    Text(calendar.component(.day, from: day).formatted())
-                        .font(.system(size: 11, weight: isToday || isSelected ? .semibold : .regular))
-                        .foregroundStyle(isToday ? Color.white : Theme.ink)
-                        .frame(maxWidth: .infinity, minHeight: 16, maxHeight: 16)
-                        .background {
-                            if isToday {
-                                Circle().fill(Theme.ink).frame(width: 16, height: 16)
-                            } else if isSelected {
-                                Circle().strokeBorder(Theme.ink, lineWidth: 1).frame(width: 16, height: 16)
-                            }
-                        }
-                    Circle()
-                        .fill(dotColor ?? Color.clear)
-                        .frame(width: 3, height: 3)
-                }
-                .frame(maxWidth: .infinity, minHeight: 20, maxHeight: 20)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(day.formatted(date: .complete, time: .omitted) + (dotColor != nil ? ", has events" : ""))
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
-        } else {
-            Color.clear.frame(maxWidth: .infinity, minHeight: 20)
-        }
-    }
-}
-
 /// Text field that can take keyboard focus inside the nonactivating dog panel.
-private struct DockField: NSViewRepresentable {
+struct DockField: NSViewRepresentable {
     @Binding var text: String
     var placeholder: String
     var onSubmit: () -> Void
@@ -1250,6 +913,7 @@ private struct DockField: NSViewRepresentable {
     func updateNSView(_ field: DockTextField, context: Context) {
         context.coordinator.text = $text
         context.coordinator.onSubmit = onSubmit
+        if field.placeholderString != placeholder { field.placeholderString = placeholder }
         if field.stringValue != text { field.stringValue = text }
     }
 
@@ -1272,7 +936,7 @@ private struct DockField: NSViewRepresentable {
     }
 }
 
-private final class DockTextField: NSTextField {
+final class DockTextField: NSTextField {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {

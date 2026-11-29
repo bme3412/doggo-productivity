@@ -111,19 +111,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             .store(in: &cancellables)
 
-        Publishers.MergeMany(
-            state.calendarEvents.$events.map { _ in () }.eraseToAnyPublisher(),
-            state.calendarEvents.$selected.map { _ in () }.eraseToAnyPublisher(),
-            state.calendarSync.$events.map { _ in () }.eraseToAnyPublisher(),
-            state.calendarSync.$status.map { _ in () }.eraseToAnyPublisher()
-        )
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
-                guard let self else { return }
-                self.place(expanded: self.state.overlay != .none)
-            }
-            .store(in: &cancellables)
-
         state.tracker.$today
             .map(\.date)
             .removeDuplicates()
@@ -194,10 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func place(expanded: Bool) {
         guard let fallbackScreen = NSScreen.main ?? NSScreen.screens.first else { return }
         let graphic = DogView.groupSize(count: state.appearance.visibleDogs.count)
-        let selectedDay = state.calendarEvents.selected
-        let eventCount = state.calendarSync.events(on: selectedDay).count + state.calendarEvents.events(on: selectedDay).count
-        let dock = CompanionView.dockBlock(dock: state.dock, itemCount: state.dailyTodos.items.count,
-                                           eventCount: eventCount, showsSyncBanner: !state.calendarSync.isAuthorized)
+        let dock = CompanionView.dockBlock(dock: state.dock, itemCount: state.dailyTodos.items.count)
         let horizontalInset = CompanionView.horizontalInset
         let verticalInset = CompanionView.verticalInset
         let fallback = fallbackScreen.visibleFrame
@@ -215,7 +199,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .insetBy(dx: -horizontalInset, dy: -verticalInset)
 
         // Grow the panel around the dog, using the other side when space runs out.
-        let compactWidth = max(compactSize.width, graphic.width + 2 * horizontalInset)
+        let stackWidth = max(graphic.width, DailyTodoDock.width(for: state.dock))
+        let compactWidth = max(compactSize.width, stackWidth + 2 * horizontalInset)
         let stackHeight = graphic.height + 2 * verticalInset + dock
         let size: NSSize
         if expanded && state.overlay == .menu {

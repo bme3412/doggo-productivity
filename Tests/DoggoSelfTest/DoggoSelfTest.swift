@@ -32,6 +32,7 @@ enum DoggoSelfTestRunner {
         testLibraryStoreAndFTS()
         testDailyTodosPersistenceAndRollover()
         testCalendarEventsAndParsing()
+        testCalendarMonthAndEventCoverage()
         testDogAppearancePhotoStorage()
         testActivityAndVisitTracking()
         testGoalReminderSchedule()
@@ -169,9 +170,22 @@ enum DoggoSelfTestRunner {
         withTempDirectory { dir in
             let file = dir.appendingPathComponent("events.json")
             let store = CalendarEvents(file: file)
-            store.add("Standup", on: day)
-            expect(store.hasEvent(on: day), "CalendarEvents indexed lookup finds added event")
+            expect(store.add("Standup", on: day), "CalendarEvents saves a local event")
             expect(store.events(on: day).count == 1, "CalendarEvents.events(on:) returns added event")
+
+            let reopened = CalendarEvents(file: file)
+            expect(reopened.events(on: day).map(\.title) == ["Standup"], "Local calendar events reload from disk")
+            if let event = reopened.events(on: day).first {
+                expect(reopened.remove(event.id) && reopened.events(on: day).isEmpty,
+                       "CalendarEvents removes an event from the agenda")
+            }
+
+            let blockedParent = dir.appendingPathComponent("file-instead-of-directory")
+            try? Data("fixture".utf8).write(to: blockedParent)
+            let blocked = CalendarEvents(file: blockedParent.appendingPathComponent("events.json"))
+            expect(!blocked.add("Should stay a draft", on: day) && blocked.events(on: day).isEmpty,
+                   "A failed local save leaves the agenda unchanged")
+            expect(blocked.storageError != nil, "A failed local save reports an error")
 
             if let tomorrow = calendar.date(byAdding: .day, value: 1, to: day) {
                 store.rollDayIfNeeded(now: tomorrow)
@@ -187,6 +201,41 @@ enum DoggoSelfTestRunner {
             let rawAfter = try? String(contentsOf: corruptFile, encoding: .utf8)
             expect(rawAfter == "corrupt", "CalendarEvents refuses to overwrite corrupt file")
         }
+    }
+
+    @MainActor
+    private static func testCalendarMonthAndEventCoverage() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        calendar.firstWeekday = 2
+        func date(_ month: Int, _ day: Int, hour: Int = 0) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour))!
+        }
+
+        let month = CalendarMonth(containing: date(2, 28), calendar: calendar)
+        expect(month?.days.count == 35 && month?.days.first == date(1, 26) && month?.days.last == date(3, 1),
+               "Calendar month includes adjacent dates and follows the first weekday")
+        let windows = CalendarSync.queryWindows(viewing: date(2, 28), now: date(3, 28), calendar: calendar)
+        expect(windows.contains { $0.start <= date(2, 1) && $0.end > date(2, 28) },
+               "The February grid loads in full when viewed 28 days later")
+        expect(windows.contains { $0.start <= date(3, 28) && $0.end > date(3, 29) },
+               "Today and tomorrow remain loaded while browsing another month")
+
+        func event(_ id: String, from start: Date, to end: Date) -> CalendarSync.SyncedEvent {
+            CalendarSync.SyncedEvent(id: id, eventIdentifier: id, calendarID: "fixture", title: id,
+                                     startDate: start, endDate: end, isAllDay: true, calendarTitle: "Fixture",
+                                     colorHex: 0, link: nil, isEditable: false)
+        }
+        let longEvent = event("Long event", from: date(1, 1), to: date(3, 30))
+        let allDay = event("All day", from: date(2, 1), to: date(2, 2))
+        let overnight = event("Overnight", from: date(2, 1, hour: 23), to: date(2, 2, hour: 1))
+        let index = CalendarSync.index([longEvent, allDay, overnight], in: windows, calendar: calendar)
+        expect(index[date(3, 28)]?.map(\.id) == [longEvent.id],
+               "Long events appear on visible days over 62 days after they started")
+        expect(index[date(2, 1)]?.map(\.id) == [longEvent.id, allDay.id, overnight.id],
+               "The agenda includes all events overlapping the selected day")
+        expect(index[date(2, 2)]?.map(\.id) == [longEvent.id, overnight.id],
+               "Events ending at midnight stay off the next day's agenda")
     }
 
     @MainActor

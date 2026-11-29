@@ -24,7 +24,7 @@ enum NudgeAction: Equatable {
     case postponeGoalCheckIn(GoalStepReference)
     case highFive
     case openCalendarDock
-    case joinMeeting(URL)
+    case openCalendarLink(URL)
     case meetingReady
     case captureFollowUp(String)
     case positiveAck
@@ -265,9 +265,10 @@ final class AppState: ObservableObject {
             react(.celebrate, for: 2.5)
         case .openCalendarDock:
             overlay = .none
+            calendarEvents.selected = Calendar.current.startOfDay(for: Date())
             dock = .calendar
             react(.wag, for: 2.5)
-        case .joinMeeting(let url):
+        case .openCalendarLink(let url):
             overlay = .none
             if GoalLink.isSafeWebURL(url) {
                 NSWorkspace.shared.open(url)
@@ -450,7 +451,7 @@ final class AppState: ObservableObject {
            !runwayNotified.contains(upcoming.id) {
             runwayNotified.insert(upcoming.id)
             let minutes = max(1, Int(ceil(upcoming.startDate.timeIntervalSince(date) / 60)))
-            let primary: (String, NudgeAction) = upcoming.meetingURL.map { ("Join meeting", .joinMeeting($0)) }
+            let primary: (String, NudgeAction) = upcoming.link.map { ($0.label, .openCalendarLink($0.url)) }
                 ?? ("I’m ready", .meetingReady)
             overlay = .bubble(Nudge(
                 mood: .alert,

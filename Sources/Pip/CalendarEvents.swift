@@ -1,6 +1,27 @@
 import Foundation
 import Combine
 
+/// The full weeks shown in the dock, including the neighboring dates.
+struct CalendarMonth {
+    let interval: DateInterval
+    let days: [Date]
+    let visibleInterval: DateInterval
+
+    init?(containing date: Date, calendar: Calendar) {
+        guard let interval = calendar.dateInterval(of: .month, for: date),
+              let dayRange = calendar.range(of: .day, in: .month, for: date) else { return nil }
+        let lead = (calendar.component(.weekday, from: interval.start) - calendar.firstWeekday + 7) % 7
+        let cellCount = ((lead + dayRange.count + 6) / 7) * 7
+        guard let first = calendar.date(byAdding: .day, value: -lead, to: interval.start),
+              let end = calendar.date(byAdding: .day, value: cellCount, to: first) else { return nil }
+        self.interval = interval
+        days = (0..<cellCount).compactMap { offset in
+            calendar.date(byAdding: .day, value: offset, to: first).map { calendar.startOfDay(for: $0) }
+        }
+        visibleInterval = DateInterval(start: calendar.startOfDay(for: first), end: calendar.startOfDay(for: end))
+    }
+}
+
 /// Events saved against a calendar day, stored beside the other Doggo data.
 @MainActor
 final class CalendarEvents: ObservableObject {
@@ -53,32 +74,38 @@ final class CalendarEvents: ObservableObject {
         eventsByDay[ActivityTracker.dayString(day)] ?? []
     }
 
-    func hasEvent(on day: Date) -> Bool {
-        !(eventsByDay[ActivityTracker.dayString(day)]?.isEmpty ?? true)
+    func clearError() {
+        if canWrite, storageError != nil { storageError = nil }
     }
 
-    func add(_ title: String, on day: Date) {
-        guard canWrite else { return }
+    @discardableResult
+    func add(_ title: String, on day: Date) -> Bool {
+        guard canWrite else { return false }
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, events(on: day).count < Self.limitPerDay else { return }
-        events.append(Event(day: ActivityTracker.dayString(day), title: title))
-        save()
+        guard !title.isEmpty else { return false }
+        guard events(on: day).count < Self.limitPerDay else {
+            storageError = "This day already has \(Self.limitPerDay) local events."
+            return false
+        }
+        return save(events + [Event(day: ActivityTracker.dayString(day), title: title)])
     }
 
-    func remove(_ id: UUID) {
-        guard canWrite, events.contains(where: { $0.id == id }) else { return }
-        events.removeAll { $0.id == id }
-        save()
+    @discardableResult
+    func remove(_ id: UUID) -> Bool {
+        guard canWrite, events.contains(where: { $0.id == id }) else { return false }
+        return save(events.filter { $0.id != id })
     }
 
-    private func save() {
-        guard canWrite else { return }
+    private func save(_ updated: [Event]) -> Bool {
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(Saved(events: events)).write(to: file, options: .atomic)
+            try JSONEncoder().encode(Saved(events: updated)).write(to: file, options: .atomic)
+            events = updated
             storageError = nil
+            return true
         } catch {
-            storageError = "Couldn’t save calendar events. Will retry on next change."
+            storageError = "Couldn’t save local events. Try again."
+            return false
         }
     }
 }

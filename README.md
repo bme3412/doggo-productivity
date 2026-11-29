@@ -43,6 +43,7 @@ swift run DoggoSelfTest
 
 - **Click either dog** for a menu above that dog with **Next step**, **Suggest next action**, **Walk me**, **Stretch break**, **Paste transcript**, **Today**, and **Library**. **Drag** the dogs to move them (position persists across restarts) and **hover** to pet them. Linger behind an ear to scratch it.
 - **To-do** and **Calendar** toggles sit right under the dogs to open compact dock cards for today’s tasks and calendar schedule.
+- In **Calendar**, select a date for its agenda and use **Today** to jump back. Use a time prefix such as `3pm Sync` for a timed event in a connected calendar, or choose **On this Mac** for a local event.
 - Open **My Dogs › Manage dogs** from the paw menu to choose Classic Doggo, the black dog, or both. You can also add up to two photos or crop two dogs from a shared photo and adjust their illustrations. Photo processing and storage (`dogs/*.jpg`) stay on your Mac.
 - **Goals & Next step:** open **Goals** from the paw menu to write your own steps or ask Doggo for suggestions. Pick a next step, attach links, and set one-time check-ins. Mark a step done and click the guide’s raised paw for a high five.
 - **Goal reminders** in Settings lets you set weekday and weekend hours for your guide’s speech bubbles (defaults: 5–9 p.m. weekdays, 9 a.m.–9 p.m. weekends). Scheduled check-ins wait for an available window and can be postponed for an hour without suppressing automatic daily suggestions.

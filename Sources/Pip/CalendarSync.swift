@@ -12,16 +12,33 @@ final class CalendarSync: ObservableObject {
         case denied
     }
 
+    struct Destination: Identifiable, Equatable {
+        let id: String
+        let title: String
+        let account: String
+        let isDefault: Bool
+
+        var label: String { account.isEmpty ? title : "\(title) · \(account)" }
+    }
+
+    struct EventLink: Equatable {
+        let url: URL
+        let isMeeting: Bool
+
+        var label: String { isMeeting ? "Join meeting" : "Open event link" }
+    }
+
     struct SyncedEvent: Identifiable, Equatable {
         let id: String
         let eventIdentifier: String
+        let calendarID: String
         let title: String
         let startDate: Date
         let endDate: Date
         let isAllDay: Bool
         let calendarTitle: String
         let colorHex: UInt32
-        let meetingURL: URL?
+        let link: EventLink?
         let isEditable: Bool
 
         var timeLabel: String {
@@ -47,56 +64,60 @@ final class CalendarSync: ObservableObject {
 
     @Published private(set) var status: Status = .notDetermined
     @Published private(set) var events: [SyncedEvent] = []
+    @Published private(set) var destinations: [Destination] = []
+    @Published private(set) var requestingAccess = false
     @Published private(set) var lastError: String?
 
     private let store = EKEventStore()
     private var loadedMonth = Date()
-    private var eventsByDay: [String: [SyncedEvent]] = [:]
+    private var eventsByDay: [Date: [SyncedEvent]] = [:]
     private var storeObserver: AnyCancellable?
 
     var isAuthorized: Bool { status == .authorized }
 
     init() {
-        refreshAuthorizationStatus()
-        storeObserver = NotificationCenter.default.publisher(for: .EKEventStoreChanged)
+        let notifications = NotificationCenter.default
+        storeObserver = notifications.publisher(for: .EKEventStoreChanged, object: store)
+            .merge(with: notifications.publisher(for: NSApplication.didBecomeActiveNotification))
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.reload()
             }
-        if isAuthorized {
-            reload()
-        }
+        reload()
     }
 
-    func refreshAuthorizationStatus() {
+    private func refreshAuthorizationStatus() {
+        let updated: Status
         switch EKEventStore.authorizationStatus(for: .event) {
         case .fullAccess, .authorized:
-            status = .authorized
+            updated = .authorized
         case .notDetermined:
-            status = .notDetermined
+            updated = .notDetermined
         case .denied, .restricted, .writeOnly:
-            status = .denied
+            updated = .denied
         @unknown default:
-            status = .denied
+            updated = .denied
+        }
+        if status != updated { status = updated }
+        if updated != .authorized {
+            eventsByDay = [:]
+            if !events.isEmpty { events = [] }
+            if !destinations.isEmpty { destinations = [] }
         }
     }
 
     func requestAccess() {
+        guard !requestingAccess else { return }
         lastError = nil
+        requestingAccess = true
         Task {
+            defer { requestingAccess = false }
             do {
-                let granted = try await store.requestFullAccessToEvents()
-                await MainActor.run {
-                    self.refreshAuthorizationStatus()
-                    if granted || self.isAuthorized {
-                        self.reload()
-                    }
-                }
+                _ = try await store.requestFullAccessToEvents()
+                reload()
             } catch {
-                await MainActor.run {
-                    self.refreshAuthorizationStatus()
-                    self.lastError = "Couldn’t connect to Calendar."
-                }
+                refreshAuthorizationStatus()
+                lastError = "Couldn’t connect to Calendar."
             }
         }
     }
@@ -107,106 +128,126 @@ final class CalendarSync: ObservableObject {
         }
     }
 
+    func clearError() {
+        if lastError != nil { lastError = nil }
+    }
+
     func loadMonth(_ month: Date) {
         loadedMonth = month
-        guard isAuthorized else { return }
         reload()
     }
 
     func reload() {
-        guard isAuthorized else {
-            events = []
-            eventsByDay = [:]
-            return
-        }
+        refreshAuthorizationStatus()
+        guard isAuthorized else { return }
+        reloadDestinations()
         let calendar = Calendar.current
-        let todayStart = calendar.startOfDay(for: Date())
-        let monthStart = calendar.startOfDay(for: loadedMonth)
-
-        // Fetch bounded windows around today and the viewed month instead of spanning years between them.
-        var windows: [(Date, Date)] = []
-        if let start = calendar.date(byAdding: .month, value: -1, to: todayStart),
-           let end = calendar.date(byAdding: .month, value: 2, to: todayStart) {
-            windows.append((start, end))
-        }
-        let monthGap = abs(calendar.dateComponents([.day], from: todayStart, to: monthStart).day ?? 0)
-        if monthGap > 28,
-           let start = calendar.date(byAdding: .month, value: -1, to: monthStart),
-           let end = calendar.date(byAdding: .month, value: 2, to: monthStart) {
-            windows.append((start, end))
-        }
+        let windows = Self.queryWindows(viewing: loadedMonth, now: Date(), calendar: calendar)
 
         var seen: Set<String> = []
         var mapped: [SyncedEvent] = []
-        for (start, end) in windows {
-            let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
+        for window in windows {
+            let predicate = store.predicateForEvents(withStart: window.start, end: window.end, calendars: nil)
             for event in store.events(matching: predicate) where event.status != .canceled {
-                let id = "\(event.eventIdentifier ?? UUID().uuidString)-\(Int(event.startDate.timeIntervalSince1970))"
+                guard let start = event.startDate, let end = event.endDate else { continue }
+                let calendarID = event.calendar?.calendarIdentifier ?? ""
+                let eventID = event.eventIdentifier ?? ""
+                let id = "\(calendarID)/\(event.eventIdentifier ?? event.calendarItemIdentifier)/\(start.timeIntervalSinceReferenceDate)"
                 guard seen.insert(id).inserted else { continue }
+                let title = event.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 mapped.append(SyncedEvent(
                     id: id,
-                    eventIdentifier: event.eventIdentifier ?? "",
-                    title: (event.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled event" : event.title,
-                    startDate: event.startDate,
-                    endDate: event.endDate,
+                    eventIdentifier: eventID,
+                    calendarID: calendarID,
+                    title: title.isEmpty ? "Untitled event" : title,
+                    startDate: start,
+                    endDate: end,
                     isAllDay: event.isAllDay,
                     calendarTitle: event.calendar?.title ?? "Calendar",
                     colorHex: Self.hexColor(from: event.calendar?.cgColor),
-                    meetingURL: Self.extractMeetingURL(from: event),
-                    isEditable: event.calendar?.allowsContentModifications ?? false
+                    link: Self.extractLink(from: event),
+                    isEditable: !eventID.isEmpty && (event.calendar?.allowsContentModifications ?? false)
                 ))
             }
         }
         mapped.sort { a, b in
             if a.isAllDay != b.isAllDay { return a.isAllDay }
-            return a.startDate < b.startDate
+            if a.startDate != b.startDate { return a.startDate < b.startDate }
+            return a.id < b.id
         }
+        eventsByDay = Self.index(mapped, in: windows, calendar: calendar)
         events = mapped
-        rebuildIndex(mapped, calendar: calendar)
     }
 
-    private func rebuildIndex(_ items: [SyncedEvent], calendar: Calendar) {
-        var index: [String: [SyncedEvent]] = [:]
+    private func reloadDestinations() {
+        let defaultID = store.defaultCalendarForNewEvents?.calendarIdentifier
+        let updated = store.calendars(for: .event)
+            .filter(\.allowsContentModifications)
+            .map {
+                Destination(id: $0.calendarIdentifier, title: $0.title, account: $0.source?.title ?? "",
+                            isDefault: $0.calendarIdentifier == defaultID)
+            }
+            .sorted { a, b in
+                if a.isDefault != b.isDefault { return a.isDefault }
+                let order = a.label.localizedStandardCompare(b.label)
+                return order == .orderedSame ? a.id < b.id : order == .orderedAscending
+            }
+        if updated != destinations { destinations = updated }
+    }
+
+    static func queryWindows(viewing month: Date, now: Date, calendar: Calendar) -> [DateInterval] {
+        let visible = CalendarMonth(containing: month, calendar: calendar)?.visibleInterval
+        let today = calendar.startOfDay(for: now)
+        guard let yesterday = calendar.date(byAdding: .day, value: -1, to: today),
+              let afterTomorrow = calendar.date(byAdding: .day, value: 2, to: today) else {
+            return visible.map { [$0] } ?? []
+        }
+        let nearby = DateInterval(start: calendar.startOfDay(for: yesterday), end: calendar.startOfDay(for: afterTomorrow))
+        guard let visible else { return [nearby] }
+        if nearby.intersects(visible) {
+            return [DateInterval(start: min(nearby.start, visible.start), end: max(nearby.end, visible.end))]
+        }
+        return [nearby, visible]
+    }
+
+    static func index(_ items: [SyncedEvent], in windows: [DateInterval], calendar: Calendar) -> [Date: [SyncedEvent]] {
+        var index: [Date: [SyncedEvent]] = [:]
         for event in items {
             let firstDay = calendar.startOfDay(for: event.startDate)
-            let lastInstant = event.endDate > event.startDate
-                ? event.endDate.addingTimeInterval(-1)
-                : event.startDate
-            let lastDay = calendar.startOfDay(for: lastInstant)
-            var cursor = firstDay
-            var count = 0
-            while cursor <= lastDay && count < 62 {
-                index[ActivityTracker.dayString(cursor), default: []].append(event)
-                guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
-                cursor = next
-                count += 1
+            for window in windows {
+                var day = max(firstDay, window.start)
+                while day < window.end && (day == firstDay || day < event.endDate) {
+                    index[day, default: []].append(event)
+                    guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+                    day = calendar.startOfDay(for: next)
+                }
             }
         }
-        eventsByDay = index
+        return index
     }
 
     func events(on day: Date) -> [SyncedEvent] {
-        eventsByDay[ActivityTracker.dayString(day)] ?? []
+        guard isAuthorized else { return [] }
+        return eventsByDay[Calendar.current.startOfDay(for: day)] ?? []
     }
 
-    func hasEvent(on day: Date) -> Bool {
-        !events(on: day).isEmpty
-    }
-
-    func dotColorHex(on day: Date) -> UInt32? {
-        events(on: day).first?.colorHex
-    }
-
-    /// Saves an event into the user's default macOS calendar (syncs to Google/iCloud).
+    /// Saves an event in the selected writable calendar.
     /// Supports optional natural time like "3pm Dentist", "10:30am Coffee", or "14:00 Review".
     @discardableResult
-    func addEvent(_ raw: String, on day: Date) -> Bool {
-        guard isAuthorized,
-              let targetCalendar = store.defaultCalendarForNewEvents,
-              targetCalendar.allowsContentModifications else { return false }
-
+    func addEvent(_ raw: String, on day: Date, calendarID: String) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
+        refreshAuthorizationStatus()
+        guard isAuthorized else {
+            lastError = "Allow Calendar access to save there."
+            return false
+        }
+        guard let targetCalendar = store.calendar(withIdentifier: calendarID),
+              targetCalendar.allowedEntityTypes.contains(.event), targetCalendar.allowsContentModifications else {
+            reloadDestinations()
+            lastError = "Choose an available calendar."
+            return false
+        }
 
         let parsed = Self.parseTitleAndTime(trimmed, on: day)
         let event = EKEvent(eventStore: store)
@@ -216,15 +257,18 @@ final class CalendarSync: ObservableObject {
             event.isAllDay = false
             event.startDate = start
             event.endDate = start.addingTimeInterval(60 * 60)
-        } else {
-            let dayStart = Calendar.current.startOfDay(for: day)
+        } else if let interval = Calendar.current.dateInterval(of: .day, for: day) {
             event.isAllDay = true
-            event.startDate = dayStart
-            event.endDate = dayStart
+            event.startDate = interval.start
+            event.endDate = interval.end
+        } else {
+            lastError = "Couldn’t determine the event date."
+            return false
         }
 
         do {
             try store.save(event, span: .thisEvent, commit: true)
+            lastError = nil
             reload()
             return true
         } catch {
@@ -235,26 +279,32 @@ final class CalendarSync: ObservableObject {
 
     @discardableResult
     func removeEvent(_ synced: SyncedEvent) -> Bool {
-        guard isAuthorized, synced.isEditable, !synced.eventIdentifier.isEmpty else { return false }
+        refreshAuthorizationStatus()
+        guard isAuthorized else {
+            lastError = "Allow Calendar access to delete this event."
+            return false
+        }
+        guard synced.isEditable, let targetCalendar = store.calendar(withIdentifier: synced.calendarID),
+              targetCalendar.allowsContentModifications else {
+            reload()
+            lastError = "This event is no longer editable."
+            return false
+        }
         let windowStart = synced.startDate.addingTimeInterval(-60)
-        let windowEnd = max(synced.endDate, synced.startDate).addingTimeInterval(60)
-        let predicate = store.predicateForEvents(withStart: windowStart, end: windowEnd, calendars: nil)
-        let occurrence = store.events(matching: predicate).first { candidate in
-            candidate.eventIdentifier == synced.eventIdentifier
-                && abs(candidate.startDate.timeIntervalSince(synced.startDate)) < 1
+        let windowEnd = synced.startDate.addingTimeInterval(60)
+        let predicate = store.predicateForEvents(withStart: windowStart, end: windowEnd, calendars: [targetCalendar])
+        let occurrence = store.events(matching: predicate).first {
+            $0.eventIdentifier == synced.eventIdentifier && $0.startDate == synced.startDate
         }
-        let target: EKEvent?
-        if let occurrence {
-            target = occurrence
-        } else if let direct = store.event(withIdentifier: synced.eventIdentifier),
-                  abs(direct.startDate.timeIntervalSince(synced.startDate)) < 1 {
-            target = direct
-        } else {
-            target = nil
+        guard let event = occurrence ?? store.event(withIdentifier: synced.eventIdentifier),
+              event.startDate == synced.startDate, event.calendar?.calendarIdentifier == synced.calendarID else {
+            reload()
+            lastError = "This event changed. Check the agenda and try again."
+            return false
         }
-        guard let event = target else { return false }
         do {
             try store.remove(event, span: .thisEvent, commit: true)
+            lastError = nil
             reload()
             return true
         } catch {
@@ -341,42 +391,30 @@ final class CalendarSync: ObservableObject {
         "webex.com", "whereby.com", "facetime.apple.com", "cal.com", "around.co", "app.slack.com"
     ]
 
-    private static func isSafeWebURL(_ url: URL) -> Bool {
-        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let scheme = components.scheme?.lowercased(), (scheme == "http" || scheme == "https"),
-              components.user == nil, components.password == nil,
-              let host = components.host, !host.isEmpty else { return false }
-        return true
-    }
+    private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
-    private static func matchesMeetingHost(_ host: String) -> Bool {
-        meetingHosts.contains { domain in
+    private static func isMeetingURL(_ url: URL) -> Bool {
+        guard GoalLink.isSafeWebURL(url), let host = url.host?.lowercased() else { return false }
+        return meetingHosts.contains { domain in
             host == domain || host.hasSuffix("." + domain)
         }
     }
 
-    private static func extractMeetingURL(from event: EKEvent) -> URL? {
-        var candidates: [URL] = []
-        let safeEventURL: URL? = event.url.flatMap { isSafeWebURL($0) ? $0 : nil }
-        if let safeEventURL {
-            candidates.append(safeEventURL)
+    private static func extractLink(from event: EKEvent) -> EventLink? {
+        let eventURL = event.url.flatMap { GoalLink.isSafeWebURL($0) ? $0 : nil }
+        if let eventURL, isMeetingURL(eventURL) {
+            return EventLink(url: eventURL, isMeeting: true)
         }
         let text = [event.location, event.notes].compactMap { $0 }.joined(separator: "\n")
-        if !text.isEmpty, let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
+        if !text.isEmpty, let linkDetector {
             let range = NSRange(text.startIndex..<text.endIndex, in: text)
-            for match in detector.matches(in: text, range: range) {
-                if let url = match.url, isSafeWebURL(url) {
-                    candidates.append(url)
+            for match in linkDetector.matches(in: text, range: range) {
+                if let url = match.url, isMeetingURL(url) {
+                    return EventLink(url: url, isMeeting: true)
                 }
             }
         }
-        if let video = candidates.first(where: { url in
-            guard let host = url.host?.lowercased() else { return false }
-            return matchesMeetingHost(host)
-        }) {
-            return video
-        }
-        return safeEventURL
+        return eventURL.map { EventLink(url: $0, isMeeting: false) }
     }
 
     /// Parses optional leading time like "3pm Dentist", "10:30 am Standup", or "14:00 Review".
