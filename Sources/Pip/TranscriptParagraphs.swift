@@ -68,7 +68,11 @@ struct TranscriptParagraphs {
         return sentenceEnders.contains(lastScalar)
     }
 
-    init(source: String, chapters: [Chapter]) {
+    static func captionStart(for seconds: Int, in sortedTimes: [Int]) -> Int? {
+        sortedTimes.last(where: { $0 <= seconds }) ?? sortedTimes.first
+    }
+
+    init(source: String, chapters: [Chapter], alignChapterStarts: Bool = false) {
         // This was the string displayed before the reading layout changed. Saved selections use its UTF-16 offsets.
         let previous = TranscriptTimecode.copied.stringByReplacingMatches(
             in: source, range: NSRange(source.startIndex..., in: source), withTemplate: "\n$1  "
@@ -83,8 +87,12 @@ struct TranscriptParagraphs {
 
         var writer = Writer(original: original)
         if markers.count > 1 {
+            let times = alignChapterStarts ? markers.map(\.seconds).sorted() : []
             let headings = chapters.reduce(into: [Int: String]()) { names, chapter in
-                if let seconds = TranscriptTimecode.seconds(from: chapter.start) { names[seconds] = chapter.title }
+                if let seconds = TranscriptTimecode.seconds(from: chapter.start.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                    let start = Self.captionStart(for: seconds, in: times) ?? seconds
+                    names[start] = chapter.title
+                }
             }
             writer.writeCaptions(previous, markers: markers, chapterTitles: headings,
                                  copied: TranscriptTimecode.hasCopiedCaptions(source))

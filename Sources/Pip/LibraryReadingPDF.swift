@@ -3,9 +3,10 @@ import CoreText
 
 /// Readable, selectable text on pages sized for a phone screen.
 enum LibraryReadingPDF {
-    static let version = 2
+    static let version = 3
     private static let keepWithNext = NSAttributedString.Key("DoggoKeepWithNext")
     private static let linkDestination = NSAttributedString.Key("DoggoPDFLinkDestination")
+    private static let destinationAnchor = NSAttributedString.Key("DoggoPDFDestinationAnchor")
 
     enum RenderError: LocalizedError {
         case layout
@@ -27,6 +28,18 @@ enum LibraryReadingPDF {
         let title = style("HelveticaNeue-Bold", 25, color: ink, spacing: 12)
         let link = style("HelveticaNeue-Medium", 16, color: accent, spacing: 10)
         let hasTranscript = !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let transcript = TranscriptParagraphs(source: rawText, chapters: record.chapters, alignChapterStarts: true)
+        let times = transcript.cues.map(\.seconds).sorted()
+        let visibleTimes = Set(transcript.blocks.compactMap { block in
+            block.style == .timecode ? seconds(in: block.text) : nil
+        })
+        let chapterLinks = record.chapters.map { chapter -> String? in
+            guard let requested = seconds(in: chapter.start),
+                  let caption = TranscriptParagraphs.captionStart(for: requested, in: times) else { return nil }
+            if visibleTimes.contains(caption) { return chapterDestination(at: caption) }
+            return times.count == 1 ? "transcript" : nil
+        }
+        var chapterAnchors = Set(chapterLinks.compactMap { $0 })
 
         func append(_ text: String, _ attributes: [NSAttributedString.Key: Any]) {
             let trimmed = text.split(whereSeparator: \.isNewline)
@@ -36,9 +49,10 @@ enum LibraryReadingPDF {
             document.append(NSAttributedString(string: trimmed + "\n", attributes: attributes))
         }
 
-        func appendLink(_ label: String, to destination: String) {
-            var attributes = link
+        func appendLink(_ label: String, to destination: String, as style: [NSAttributedString.Key: Any]) {
+            var attributes = style
             attributes[linkDestination] = destination
+            attributes[.foregroundColor] = accent
             attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
             append(label, attributes)
         }
@@ -49,7 +63,7 @@ enum LibraryReadingPDF {
 
         append(record.path, metadata)
         append(record.title.isEmpty ? "Untitled transcript" : record.title, title)
-        if hasTranscript { appendLink("Read transcript", to: "transcript") }
+        if hasTranscript { appendLink("Read transcript", to: "transcript", as: link) }
         if !record.source.isEmpty { append(record.source, metadata) }
         if !record.summary.isEmpty {
             append("Overview", heading)
@@ -65,8 +79,12 @@ enum LibraryReadingPDF {
         }
         if !record.chapters.isEmpty {
             append("Chapters", heading)
-            for chapter in record.chapters {
-                append(chapter.title, subheading)
+            for (chapter, destination) in zip(record.chapters, chapterLinks) {
+                if let destination {
+                    appendLink(chapter.title, to: destination, as: subheading)
+                } else {
+                    append(chapter.title, subheading)
+                }
                 append(chapter.start, timecode)
                 appendProse(chapter.summary)
             }
@@ -81,19 +99,26 @@ enum LibraryReadingPDF {
         let transcriptStart = document.length
         if hasTranscript {
             append("Full transcript", heading)
-            appendLink("Back to overview", to: "overview")
+            appendLink("Back to overview", to: "overview", as: link)
             var prose = ""
-            for block in TranscriptParagraphs(source: rawText, chapters: record.chapters).blocks {
+            for block in transcript.blocks {
                 switch block.style {
                 case .prose:
                     prose += block.text
                 case .heading, .timecode:
-                    appendProse(prose)
+                    appendProse(TranscriptReadingCleanup.removeFillers(from: prose))
                     prose = ""
-                    append(block.text, block.style == .heading ? subheading : timecode)
+                    var attributes = block.style == .heading ? subheading : timecode
+                    if block.style == .timecode, let time = seconds(in: block.text) {
+                        let destination = chapterDestination(at: time)
+                        if chapterAnchors.remove(destination) != nil {
+                            attributes[destinationAnchor] = destination
+                        }
+                    }
+                    append(block.text, attributes)
                 }
             }
-            appendProse(prose)
+            appendProse(TranscriptReadingCleanup.removeFillers(from: prose))
         }
 
         let output = NSMutableData()
@@ -123,7 +148,7 @@ enum LibraryReadingPDF {
                 if offset == 0 { context.addDestination("overview" as CFString, at: top) }
                 if offset == transcriptStart { context.addDestination("transcript" as CFString, at: top) }
                 CTFrameDraw(frame, context)
-                addLinks(from: frame, document: document, origin: margins.origin, to: context)
+                addNavigation(from: frame, document: document, textArea: margins, to: context)
                 context.textPosition = CGPoint(x: margins.minX, y: 20)
                 CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: "\(number)", attributes: metadata)), context)
                 context.endPDFPage()
@@ -133,6 +158,12 @@ enum LibraryReadingPDF {
         }
         return output as Data
     }
+
+    private static func seconds(in timecode: String) -> Int? {
+        TranscriptTimecode.seconds(from: timecode.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private static func chapterDestination(at seconds: Int) -> String { "chapter-\(seconds)" }
 
     /// Split long caption runs at sentence breaks or word boundaries while keeping the spoken text.
     private static func readingParagraphs(_ text: String) -> [String] {
@@ -159,18 +190,24 @@ enum LibraryReadingPDF {
         return result
     }
 
-    private static func addLinks(from frame: CTFrame, document: NSAttributedString, origin: CGPoint, to context: CGContext) {
+    private static func addNavigation(from frame: CTFrame, document: NSAttributedString, textArea: CGRect,
+                                      to context: CGContext) {
         guard let lines = CTFrameGetLines(frame) as? [CTLine], !lines.isEmpty else { return }
         var origins = Array(repeating: CGPoint.zero, count: lines.count)
         CTFrameGetLineOrigins(frame, CFRange(location: 0, length: lines.count), &origins)
         for (line, position) in zip(lines, origins) {
             let location = CTLineGetStringRange(line).location
-            guard location >= 0, location < document.length,
-                  let destination = document.attribute(linkDestination, at: location, effectiveRange: nil) as? String else { continue }
+            guard location >= 0, location < document.length else { continue }
+            let x = textArea.minX + position.x
+            let y = textArea.minY + position.y
+            if let anchor = document.attribute(destinationAnchor, at: location, effectiveRange: nil) as? String {
+                context.addDestination(anchor as CFString, at: CGPoint(x: x, y: min(textArea.maxY, y + 34)))
+            }
+            guard let destination = document.attribute(linkDestination, at: location, effectiveRange: nil) as? String else { continue }
             var ascent: CGFloat = 0
             var descent: CGFloat = 0
             let width = CTLineGetTypographicBounds(line, &ascent, &descent, nil)
-            let bounds = CGRect(x: origin.x + position.x, y: origin.y + position.y - descent,
+            let bounds = CGRect(x: x, y: y - descent,
                                 width: width, height: ascent + descent).insetBy(dx: -4, dy: -5)
             context.setDestination(destination as CFString, for: bounds)
         }
@@ -205,5 +242,30 @@ enum LibraryReadingPDF {
         ]
         if keep { result[keepWithNext] = true }
         return result
+    }
+}
+
+private enum TranscriptReadingCleanup {
+    // Keep quoted words, expressions such as "uh-huh" or "uh oh", and units such as "4 um".
+    private static let attachedCharacters = #"\p{L}\p{M}\p{N}\p{Pd}'‘’"“”"#
+    private static let fillerWord = "(?<![\(attachedCharacters)])"
+        + #"(?<!\d )(?:[Uu]m+|[Uu]h+m*(?! +(?i:huh|oh)\b)|[Ee]rm+)"#
+        + "(?![\(attachedCharacters)])"
+    private static let filler = try! NSRegularExpression(pattern: #", *"# + fillerWord + #" *,|"# + fillerWord + #" *,?"#)
+    private static let strayPunctuation = try! NSRegularExpression(pattern: #", *(?=[.!?])| +(?=[,.;!?])"#)
+
+    static func removeFillers(from text: String) -> String {
+        text.split(whereSeparator: \.isNewline).map { line in
+            let normalized = line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let withoutFillers = filler.stringByReplacingMatches(
+                in: normalized, range: NSRange(normalized.startIndex..., in: normalized), withTemplate: " "
+            )
+            guard withoutFillers != normalized else { return String(line) }
+            let joined = withoutFillers.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let cleaned = strayPunctuation.stringByReplacingMatches(
+                in: joined, range: NSRange(joined.startIndex..., in: joined), withTemplate: ""
+            )
+            return cleaned.trimmingCharacters(in: .punctuationCharacters).isEmpty ? "" : cleaned
+        }.joined(separator: "\n")
     }
 }

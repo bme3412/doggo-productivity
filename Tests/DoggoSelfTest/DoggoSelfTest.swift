@@ -30,6 +30,7 @@ enum DoggoSelfTestRunner {
     static func main() async {
         testURLSafety()
         testTranscriptParagraphs()
+        testPhoneTranscriptLinksAndCleanup()
         testLibraryStoreAndFTS()
         await testLibraryPhoneSync()
         testDailyTodosPersistenceAndRollover()
@@ -154,6 +155,41 @@ enum DoggoSelfTestRunner {
         let parsed = TranscriptParagraphs(source: captions, chapters: [])
         expect(!parsed.blocks.isEmpty, "Timed captions produce paragraph blocks")
         expect(parsed.cues.count == 2, "Timed captions preserve cue timestamps")
+    }
+
+    private static func testPhoneTranscriptLinksAndCleanup() {
+        let record = TranscriptRecord(
+            title: "Transcript reading test", source: "", sourceType: "talk", summary: "Workshop notes",
+            category: "Test", subcategory: "", keyIdeas: [],
+            chapters: [Chapter(title: "Opening", start: "0:00", summary: "Start here."),
+                       Chapter(title: "Final steps", start: "0:42", summary: "Find the later caption.")],
+            todos: [], wordCount: 300
+        )
+        let raw = """
+        0:00 Um, we start here. The, uhm, plan is simple.
+        0:10 \(String(repeating: "The opening discussion covers the practical options. ", count: 35))
+        0:40 We, uh, finish. It measures 4 um. I said “um”. Uh-huh, we agree. Then, um.
+        0:50 In the example, uh oh was the response.
+        """
+        guard let data = try? LibraryReadingPDF.render(record, rawText: raw, highlights: ["We, uh, finish."]),
+              let pdf = PDFDocument(data: data), let cover = pdf.page(at: 0) else {
+            expect(false, "The chapter and cleanup PDF renders")
+            return
+        }
+        let chapterLink = cover.annotations.first { annotation in
+            cover.selection(for: annotation.bounds)?.string?.contains("Final steps") == true
+        }
+        let chapterPage = chapterLink?.destination?.page ?? (chapterLink?.action as? PDFActionGoTo)?.destination.page
+        expect(chapterPage?.string?.contains("0:40") == true && chapterPage?.string?.contains("Final steps") == true,
+               "A chapter between timestamps links to the corresponding earlier caption")
+
+        let text = pdf.string?.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
+        let transcript = text.components(separatedBy: "Full transcript").last ?? ""
+        expect(transcript.contains("we start here. The plan is simple.") && transcript.contains("We finish.")
+                   && transcript.contains("Then."), "Obvious fillers and their extra commas are removed")
+        expect(transcript.contains("4 um") && transcript.contains("“um”") && transcript.contains("Uh-huh")
+                   && transcript.contains("uh oh"), "Units, quoted words, and spoken responses stay readable")
+        expect(text.contains("“We, uh, finish.”"), "Saved highlights retain their source wording")
     }
 
     @MainActor
