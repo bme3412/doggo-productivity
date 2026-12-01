@@ -41,7 +41,7 @@ struct DistractionThresholdEvent {
         }
         let visitWord = totalVisits == 1 ? "visit" : "visits"
         let timeText = totalSeconds >= 60 ? Format.duration(totalSeconds) : "\(max(1, Int(totalSeconds)))s"
-        return "\(totalVisits.formatted()) \(visitWord) · \(timeText) wasted today"
+        return "\(totalVisits.formatted()) \(visitWord) · \(timeText) today"
     }
 }
 
@@ -182,7 +182,7 @@ enum DistractionRedirectEngine {
 
                 let estimate = step.estimateLabel.map { " (\($0.lowercased()))" } ?? ""
                 let opener = distractionOpener(event: event)
-                let message = "\(opener) Swap to \(plan.title): \(step.title)\(estimate)."
+                let message = clamped("\(opener) Swap to \(plan.title): \(step.title)\(estimate).")
                 let direction = stageDirection(for: plan.title, isWorkday: context.isWorkday)
                 let mood = moodForTopic(plan.title)
                 candidates.append(Candidate(
@@ -203,7 +203,7 @@ enum DistractionRedirectEngine {
                     score -= max(25, 60 - recentIndex * 15)
                 }
                 let opener = distractionOpener(event: event)
-                let message = "\(opener) Put the next few minutes toward \(plan.title)."
+                let message = clamped("\(opener) Put a few minutes toward \(plan.title).")
                 candidates.append(Candidate(
                     score: score,
                     suggestion: GoalRedirectSuggestion(
@@ -234,10 +234,9 @@ enum DistractionRedirectEngine {
 
             let detail: String
             if let takeaway, !takeaway.isEmpty {
-                let clipped = takeaway.count > 95 ? String(takeaway.prefix(94)) + "…" : takeaway
-                detail = " Try this from “\(record.title)”: \(clipped)"
+                detail = " Try: \(takeaway)"
             } else {
-                detail = " Revisit “\(record.title)” in your study library for 5 minutes."
+                detail = " Revisit “\(shortTitle(record.title))” for 5 minutes."
             }
             let opener = distractionOpener(event: event)
             candidates.append(Candidate(
@@ -245,7 +244,7 @@ enum DistractionRedirectEngine {
                 suggestion: GoalRedirectSuggestion(
                     mood: .alert,
                     stageDirection: "brings over a note from your library",
-                    message: opener + detail,
+                    message: clamped(opener + detail),
                     link: NudgeLink(label: "Study · \(shortTitle(record.title))",
                                     destination: .libraryTranscript(record.id)),
                     candidateKey: key
@@ -271,7 +270,7 @@ enum DistractionRedirectEngine {
         return GoalRedirectSuggestion(
             mood: .wag,
             stageDirection: "nudges your hand toward a better tab",
-            message: "\(distractionOpener(event: event)) Spend 5 minutes applying to a new role instead.",
+            message: "\(distractionOpener(event: event)) Spend 5 minutes applying to a new role.",
             link: NudgeLink(label: "Browse new jobs on LinkedIn", destination: .url(url)),
             candidateKey: "builtin:jobs"
         )
@@ -291,7 +290,7 @@ enum DistractionRedirectEngine {
                 list.append(Starter(baseScore: 68, suggestion: GoalRedirectSuggestion(
                     mood: .wag,
                     stageDirection: "nudges your elbow with a job link",
-                    message: "\(opener) It’s a workday — use the next 10 minutes to apply to 1 or 2 new roles.",
+                    message: "\(opener) Use 10 minutes to apply to a role or two.",
                     link: NudgeLink(label: "Apply to new jobs on LinkedIn", destination: .url(url)),
                     candidateKey: "builtin:workday-linkedin"
                 )))
@@ -300,7 +299,7 @@ enum DistractionRedirectEngine {
                 list.append(Starter(baseScore: 62, suggestion: GoalRedirectSuggestion(
                     mood: .alert,
                     stageDirection: "perks up with a career idea",
-                    message: "\(opener) While you’re in work mode, check newly posted roles and send one quick application.",
+                    message: "\(opener) Check new roles and send one application.",
                     link: NudgeLink(label: "Explore YC Startup Jobs", destination: .url(url)),
                     candidateKey: "builtin:workday-yc"
                 )))
@@ -310,8 +309,8 @@ enum DistractionRedirectEngine {
         if let url = URL(string: "https://darebee.com/workouts.html") {
             let score = context.isWorkday ? 56 : 68
             let text = context.isWorkday
-                ? "\(opener) Step away for a quick 10-minute mobility break so you come back sharper."
-                : "\(opener) Trade the scroll for a quick workout or stretch session right now."
+                ? "\(opener) Take a 10-minute mobility break."
+                : "\(opener) Try a quick workout or stretch instead."
             list.append(Starter(baseScore: score, suggestion: GoalRedirectSuggestion(
                 mood: .stretch,
                 stageDirection: "stretches and waits by the door",
@@ -326,7 +325,7 @@ enum DistractionRedirectEngine {
             list.append(Starter(baseScore: score, suggestion: GoalRedirectSuggestion(
                 mood: .alert,
                 stageDirection: "paws at an AI reading link",
-                message: "\(opener) Skim one fresh AI research post and grab one takeaway for your study guide.",
+                message: "\(opener) Skim one AI research post for a takeaway.",
                 link: NudgeLink(label: "Read Anthropic Research", destination: .url(url)),
                 candidateKey: "builtin:ai-anthropic"
             )))
@@ -337,7 +336,7 @@ enum DistractionRedirectEngine {
             list.append(Starter(baseScore: score, suggestion: GoalRedirectSuggestion(
                 mood: .happy,
                 stageDirection: "brings over an AI study guide",
-                message: "\(opener) Read one section from an AI study post instead of losing another 10 minutes.",
+                message: "\(opener) Read one section of an AI study post.",
                 link: NudgeLink(label: "Open Lil’Log AI Study Notes", destination: .url(url)),
                 candidateKey: "builtin:ai-lillog"
             )))
@@ -483,8 +482,8 @@ enum DistractionRedirectEngine {
         - Strongly prefer the user's own goals whose time_window matches right now (and use their saved goal/step URL when present).
         - During a workday, career actions (like applying to new jobs), focused goal steps, or short 5-10 min desk/exercise resets fit best.
         - Outside core work hours (or when goals don't cover right now), exercise/movement, AI articles, or reviewing a saved item from library_study_items fit great.
-        - Focus on ONE action only. Keep the message crisp and short (1 to 2 sentences, max 130 characters), friendly, and never preachy.
-        - The bubble already shows the visit/minute count badge at the top, so you don't need to repeat raw numbers; if you do mention them, NEVER attribute total_distracting_visits_today solely to current_site.
+        - Focus on ONE action only. Write ONE short sentence (max 90 characters), friendly and never preachy.
+        - The bubble already shows the visit and minute counts above the message, so do NOT repeat any numbers about visits or time spent.
         - Only mention an item from today_calendar_events or today_open_todos if present and directly relevant to available time, and NEVER reinterpret or rename its words (e.g. "Train to NYC" is a train ride, not "training").
         - Never invent broken or fake deep links; use either the user's saved URL, an exact library_transcript_id from library_study_items, or a clean https:// URL on a trusted site (such as linkedin.com/jobs, ycombinator.com/jobs, anthropic.com/research, arxiv.org/list/cs.AI/recent, or lilianweng.github.io).
         """
@@ -544,7 +543,7 @@ enum DistractionRedirectEngine {
         return GoalRedirectSuggestion(
             mood: mood,
             stageDirection: direction,
-            message: rawMessage,
+            message: clamped(rawMessage),
             link: link,
             candidateKey: key
         )
@@ -552,21 +551,19 @@ enum DistractionRedirectEngine {
 
     // MARK: - Helpers
 
-    private static func distractionOpener(event: DistractionThresholdEvent) -> String {
-        let visits = event.totalVisits
-        let mins = event.totalMinutes
-        if visits == 0 && mins == 0 {
-            return "Good moment for a quick win."
-        }
-        switch event.trigger {
-        case .visits:
-            if mins >= 2 {
-                return "Visit #\(visits) to distracting sites (\(mins)m today)."
-            }
-            return "That’s \(visits) visits to distracting sites today."
-        case .minutes:
-            return "\(mins) minutes across \(visits) distracting \(visits == 1 ? "visit" : "visits") today."
-        }
+    /// A short lead-in. The counts already sit in the bubble's context line, so they aren't repeated here.
+    static func distractionOpener(event: DistractionThresholdEvent) -> String {
+        if event.totalVisits == 0 && event.totalMinutes == 0 { return "Quick win?" }
+        let openers = ["Quick reset?", "Good moment to switch.", "Trade the scroll?"]
+        return openers[event.totalVisits % openers.count]
+    }
+
+    /// Keep a bubble message to one readable line or two, cutting at a word boundary.
+    static func clamped(_ message: String, to limit: Int = 120) -> String {
+        guard message.count > limit else { return message }
+        let cut = message.prefix(limit - 1)
+        let trimmed = cut.lastIndex(of: " ").map { cut[..<$0] } ?? cut
+        return trimmed.trimmingCharacters(in: .punctuationCharacters.union(.whitespaces)) + "…"
     }
 
     private static func stageDirection(for topic: String, isWorkday: Bool) -> String {

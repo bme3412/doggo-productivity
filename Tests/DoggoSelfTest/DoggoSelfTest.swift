@@ -677,6 +677,26 @@ enum DoggoSelfTestRunner {
             expect(host != "youtube.com" && host != "www.youtube.com",
                    "Local redirect starter does not send users to youtube.com")
         }
+
+        // Bubble copy stays short and leaves the counts to the context line.
+        let busy = DistractionThresholdEvent(trigger: .minutes, host: "reddit.com", totalVisits: 7, totalSeconds: 1500, date: now)
+        let longStep = GoalStep(title: String(repeating: "Practice conversational phrases ", count: 6), estimatedMinutes: 10)
+        let study = TranscriptRecord(title: "Transformers explained", source: "", sourceType: "talk", summary: "",
+                                     category: "AI", subcategory: "", keyIdeas: [String(repeating: "Attention is all ", count: 12)],
+                                     chapters: [], todos: [], wordCount: 10)
+        for plans in [[], [GoalPlan(title: "Spanish", steps: [longStep])]] {
+            for transcripts in [[], [study]] {
+                let suggestion = DistractionRedirectEngine.localSuggestion(event: busy, plans: plans, pinnedStep: nil,
+                                                                           transcripts: transcripts, recentKeys: [])
+                expect(suggestion.message.count <= 120, "Redirect messages fit in 120 characters")
+                expect(!suggestion.message.contains("7") && !suggestion.message.contains("25"),
+                       "Redirect messages don't repeat the visit or minute counts")
+            }
+        }
+        expect(!busy.summaryBadge.contains("wasted"), "The context line isn't judgmental")
+        expect(DistractionRedirectEngine.clamped("short") == "short", "Short messages aren't clamped")
+        let clamp = DistractionRedirectEngine.clamped(String(repeating: "word ", count: 40))
+        expect(clamp.count <= 120 && clamp.hasSuffix("…") && !clamp.contains("wor…"), "Long messages are cut at a word")
     }
 }
 #else

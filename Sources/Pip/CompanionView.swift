@@ -416,6 +416,12 @@ struct NudgeBubble: View {
         return .openRedirect(link, closeHost: nil)
     }
 
+    /// A redirect's link doubles as its primary action; show it once, as the main button.
+    private var linkAsPrimary: NudgeLink? {
+        guard let link = nudge.link, case .openRedirect = nudge.primary.action else { return nil }
+        return link
+    }
+
     private func linkTooltip(_ link: NudgeLink) -> String {
         switch link.destination {
         case .url(let url): return url.absoluteString
@@ -433,70 +439,71 @@ struct NudgeBubble: View {
             bottomTrailingRadius: bottomTrailingRadius,
             topTrailingRadius: 16
         )
-        VStack(alignment: .leading, spacing: 7) {
-            if let badge = nudge.badge {
-                HStack(spacing: 5) {
-                    Image(systemName: "clock.badge.exclamationmark")
-                        .font(.system(size: 10, weight: .semibold))
-                        .accessibilityHidden(true)
-                    Text(badge)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .monospacedDigit()
-                }
-                .foregroundStyle(Theme.amberText)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Theme.amber.opacity(0.15), in: Capsule())
+        VStack(alignment: .leading, spacing: 9) {
+            if let context = nudge.badge {
+                Text(context)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Theme.muted)
+                    .monospacedDigit()
+                    .lineLimit(1)
             }
-            Text(nudge.action).font(.system(size: 11).italic()).foregroundStyle(Theme.muted)
-            Text(nudge.text).font(.system(size: 13)).foregroundStyle(Theme.ink)
+            Text(nudge.text)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Theme.ink)
+                .lineSpacing(2)
+                .lineLimit(4)
                 .fixedSize(horizontal: false, vertical: true)
-            if let link = nudge.link {
+                .help(nudge.text)
+            if let link = linkAsPrimary {
+                // The link is the main action, so there's no separate primary button repeating it.
                 Button {
                     perform(openLinkAction(link))
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 7) {
                         Image(systemName: link.iconName)
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 11.5, weight: .semibold))
                             .accessibilityHidden(true)
                         Text(link.label)
-                            .font(.system(size: 12, weight: .semibold))
-                            .underline(hoveringLink)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
                         Spacer(minLength: 4)
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 10, weight: .bold))
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 11, weight: .bold))
                             .accessibilityHidden(true)
                     }
-                    .foregroundStyle(Theme.trail)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6.5)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 9)
-                            .fill(Theme.trail.opacity(hoveringLink ? 0.16 : 0.10))
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 9))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Theme.trail.opacity(hoveringLink ? 0.88 : 1)))
+                    .contentShape(RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
                 .background(PointingHandOverlay())
-                .onHover { inside in
-                    hoveringLink = inside
-                }
+                .onHover { hoveringLink = $0 }
                 .accessibilityLabel(link.label)
                 .help(linkTooltip(link))
-            }
-            HStack(spacing: 6) {
-                Spacer()
                 if let secondary = nudge.secondary {
-                    PillButton(title: secondary.label) { perform(secondary.action) }
+                    HStack {
+                        Spacer()
+                        Button(secondary.label) { perform(secondary.action) }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.muted)
+                    }
                 }
-                PillButton(title: nudge.primary.label, primary: true) { perform(nudge.primary.action) }
+            } else {
+                HStack(spacing: 6) {
+                    Spacer()
+                    if let secondary = nudge.secondary {
+                        PillButton(title: secondary.label) { perform(secondary.action) }
+                    }
+                    PillButton(title: nudge.primary.label, primary: true) { perform(nudge.primary.action) }
+                }
             }
         }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 12)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Doggo \(nudge.action). \(nudge.text)")
+        .padding(14)
         .frame(width: Self.width, alignment: .leading)
         .background(
             shape

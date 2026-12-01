@@ -519,7 +519,8 @@ final class AppState: ObservableObject {
         overlay = .bubble(Nudge(
             mood: .alert,
             action: "stops mid-walk",
-            text: "“\(upcoming.title)” starts in \(minutes) min (\(upcoming.timeLabel)). Let’s head back.",
+            badge: upcoming.timeLabel,
+            text: "“\(upcoming.title)” starts in \(minutes) min. Time to head back.",
             primary: meetingURL.map { _ in ("End walk & join", .endWalkAndJoin(meetingURL)) } ?? ("End walk", .endWalkAndJoin(nil)),
             secondary: ("Keep walking", .dismiss)
         ))
@@ -539,7 +540,8 @@ final class AppState: ObservableObject {
             overlay = .bubble(Nudge(
                 mood: .alert,
                 action: "perks up for your next event",
-                text: "“\(upcoming.title)” starts in \(minutes) min (\(upcoming.timeLabel)). Wrap your thought and join cleanly.",
+                badge: upcoming.timeLabel,
+                text: "“\(upcoming.title)” starts in \(minutes) min.",
                 primary: primary,
                 secondary: ("Dismiss", .dismiss)
             ))
@@ -553,7 +555,7 @@ final class AppState: ObservableObject {
             overlay = .bubble(Nudge(
                 mood: .happy,
                 action: "checks in after your meeting",
-                text: "“\(ended.title)” just wrapped. Drop any follow-up into Today’s to-do while it’s fresh?",
+                text: "“\(ended.title)” just wrapped. Any follow-up?",
                 primary: ("Add follow-up", .captureFollowUp(ended.title)),
                 secondary: ("All clear", .positiveAck)
             ))
@@ -566,21 +568,21 @@ final class AppState: ObservableObject {
         if hour >= 6, hour < 12, Prefs.lastMorningBriefDay != todayKey,
            let shape = calendarSync.dayShape(at: date) {
             Prefs.lastMorningBriefDay = todayKey
-            let countLabel = shape.eventCount == 1 ? "1 event today." : "\(shape.eventCount) events today."
-            let blockText: String
+            let countLabel = shape.eventCount == 1 ? "1 event today" : "\(shape.eventCount) events today"
+            let text: String
             if let start = shape.bestBlockStart, let end = shape.bestBlockEnd, shape.bestBlockMinutes >= 45 {
                 let startText = start.formatted(date: .omitted, time: .shortened)
                 let endText = end.formatted(date: .omitted, time: .shortened)
-                blockText = " Your clearest open block is \(startText) – \(endText)."
+                text = "Clearest open block: \(startText) – \(endText)."
             } else {
-                blockText = " Packed stretch ahead — take quick breathers between them."
+                text = "Packed day. Take quick breathers between events."
             }
             overlay = .bubble(Nudge(
                 mood: .happy,
                 action: "looks over today’s calendar",
-                text: countLabel + blockText,
-                primary: ("View calendar", .openCalendarDock),
-                secondary: ("Got it", .positiveAck)
+                badge: countLabel,
+                text: text,
+                primary: ("View calendar", .openCalendarDock)
             ))
             autoDismiss(after: 30)
             return true
@@ -684,7 +686,7 @@ final class AppState: ObservableObject {
             overlay = .bubble(Nudge(
                 mood: .alert, action: "glances at the calendar",
                 text: "“\(meeting.title)” starts in \(minutes) min. Let’s walk after it.",
-                primary: ("Got it", .dismiss), secondary: ("Walk anyway", .forceFocusWalk)
+                primary: ("OK", .dismiss), secondary: ("Walk anyway", .forceFocusWalk)
             ))
             autoDismiss(after: 18)
             return
@@ -775,23 +777,23 @@ final class AppState: ObservableObject {
         lastCoachReminder = due.time
         switch due.reminder {
         case .posture:
-            showReminder(mood: .alert, action: "perks up", text: "How are your shoulders doing? Take a moment to sit comfortably.")
+            showReminder(mood: .alert, action: "perks up", text: "Quick posture check: relax your shoulders.")
         case .stretch:
-            showReminder(mood: .stretch, action: "stretches", text: "Want to take a moment to stretch with me?")
+            showReminder(mood: .stretch, action: "stretches", text: "Stretch with me?")
         case .stand:
-            showReminder(mood: .alert, action: "gets to his feet", text: "Time to stand up and move around a little.",
+            showReminder(mood: .alert, action: "gets to his feet", text: "Time to stand and move a little.",
                          primary: ("Taking a break", .coachBreak))
         case .water:
             showReminder(mood: .alert, action: "looks up", text: "Water break? Let’s both have a sip.")
         case .walk:
             showReminder(mood: .alert, action: "waits by the door",
-                         text: "You’ve been at your Mac for two hours. Want to take a walk?",
+                         text: "Two hours at your Mac. Walk?",
                          primary: ("Taking a break", .coachBreak))
         }
     }
 
     private func showReminder(mood: Mood, action: String, text: String,
-                              primary: (String, NudgeAction) = ("Got it", .dismiss)) {
+                              primary: (String, NudgeAction) = ("OK", .dismiss)) {
         let later: (String, NudgeAction)? = primary.1 == .dismiss ? nil : ("Later", .dismiss)
         overlay = .bubble(Nudge(mood: mood, action: action, text: text, primary: primary, secondary: later))
         autoDismiss(after: 18)
@@ -814,21 +816,21 @@ final class AppState: ObservableObject {
         let comparison = goal ?? "That was a \(miles)-mile run."
         switch e.kind {
         case .sigh:
-            overlay = .bubble(Nudge(mood: .sigh, action: "lets out a long sigh",
-                                    text: "\(e.minutes) minutes on \(e.host). I’m just going to lie here.",
+            overlay = .bubble(Nudge(mood: .sigh, action: "lets out a long sigh", badge: "\(e.host) · \(e.minutes) min",
+                                    text: "I’m just going to lie here.",
                                     primary: ("Close tab", .closeTab(e.host)),
                                     secondary: ("Sorry, buddy", .dismiss)))
             autoDismiss(after: 25)
         case .fetch:
-            overlay = .bubble(Nudge(mood: .fetch, action: "drops a ball at your feet",
-                                    text: "\(e.minutes) minutes on \(e.host). \(comparison) Fetch?",
+            overlay = .bubble(Nudge(mood: .fetch, action: "drops a ball at your feet", badge: "\(e.host) · \(e.minutes) min",
+                                    text: "\(comparison) Fetch instead?",
                                     primary: ("Close tab and go", .closeTab(e.host)),
                                     secondary: ("5 more min (logged)", .snooze(5))))
         case .bark:
             playSound(.woof)
             barkTask?.cancel()
-            overlay = .bubble(Nudge(mood: .bark, action: "barks",
-                                    text: "\(e.minutes) minutes on \(e.host). Woof. I’m closing this tab in 60 seconds.",
+            overlay = .bubble(Nudge(mood: .bark, action: "barks", badge: "\(e.host) · \(e.minutes) min",
+                                    text: "Woof! Closing this tab in 60 seconds.",
                                     primary: ("Close it now", .closeTab(e.host)),
                                     secondary: ("I need it (logged)", .snooze(10))))
             barkTask = Task { [weak self] in
@@ -922,7 +924,7 @@ final class AppState: ObservableObject {
         case .batteryLow(let percent):
             if overlay == .none, !signals.isOnCall {
                 showReminder(mood: .drowsy, action: "yawns",
-                             text: "Battery’s at \(percent)%. I’m getting sleepy too — plug in?")
+                             text: "Battery’s at \(percent)%. Plug in?")
             }
         case .chargerConnected:
             if overlay == .none, reaction == nil, !signals.isOnCall { react(.wag, for: 3) }
