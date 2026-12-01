@@ -14,7 +14,7 @@ struct FocusWalkProgress: View {
                         Text(Format.countdown(remaining)).monospacedDigit()
                     }
                     .font(.system(size: 10, weight: .semibold))
-                    ProgressView(value: FocusWalk.duration - remaining, total: FocusWalk.duration)
+                    ProgressView(value: walk.duration - remaining, total: walk.duration)
                         .progressViewStyle(.linear)
                         .tint(Theme.trail)
                 }

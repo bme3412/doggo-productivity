@@ -294,6 +294,7 @@ struct GoalsView: View {
                 Button("Move up") { book.moveStep(ref, by: -1) }.disabled(index == 0)
                 Button("Move down") { book.moveStep(ref, by: 1) }.disabled(index == plan.steps.count - 1)
                 if step.status == .pending {
+                    Button("Add to Today") { state.addGoalStepToToday(ref, title: step.title) }
                     Button("Make smaller with Claude") { suggest(for: plan, step: step) }.disabled(requesting)
                     Button("Skip step") { book.setStatus(.skipped, for: ref) }
                 } else {
@@ -606,6 +607,9 @@ struct NextGoalStepPanel: View {
                 }
                 HStack(spacing: 6) {
                     PillButton(title: "Goals") { state.perform(.openGoals) }
+                    PillButton(title: "Add to Today") {
+                        state.addGoalStepToToday(action.reference, title: action.step.title)
+                    }
                     Spacer()
                     if reminded != nil || book.next?.reference == action.reference {
                         PillButton(title: "Mark done", primary: true) { state.finishGoalStep(action.reference) }

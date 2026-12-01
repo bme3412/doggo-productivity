@@ -25,13 +25,35 @@ struct FocusGoal: Codable, Equatable, Identifiable {
 }
 
 struct FocusWalk: Equatable {
-    static let duration: TimeInterval = 25 * 60
-    let start: Date
+    static let standardDuration: TimeInterval = 25 * 60
+    /// A walk shorter than this isn't worth starting before a meeting.
+    static let minimumDuration: TimeInterval = 5 * 60
+    /// How long before a meeting a shortened walk ends.
+    static let meetingBuffer: TimeInterval = 2 * 60
 
-    var end: Date { start.addingTimeInterval(Self.duration) }
+    let start: Date
+    var duration: TimeInterval = standardDuration
+
+    var end: Date { start.addingTimeInterval(duration) }
+    var minutes: Int { max(1, Int((duration / 60).rounded())) }
 
     func remaining(at date: Date) -> TimeInterval {
-        min(Self.duration, max(0, end.timeIntervalSince(date)))
+        min(duration, max(0, end.timeIntervalSince(date)))
+    }
+
+    enum Plan: Equatable {
+        case full
+        case shortened(TimeInterval)
+        case tooClose(minutesUntil: Int)
+    }
+
+    /// Fit a walk before the next timed meeting so it ends with a short buffer.
+    static func plan(at now: Date, nextMeetingStart: Date?) -> Plan {
+        guard let start = nextMeetingStart, start > now else { return .full }
+        let available = start.timeIntervalSince(now) - meetingBuffer
+        if available >= standardDuration { return .full }
+        if available >= minimumDuration { return .shortened((available / 60).rounded(.down) * 60) }
+        return .tooClose(minutesUntil: max(1, Int(ceil(start.timeIntervalSince(now) / 60))))
     }
 }
 

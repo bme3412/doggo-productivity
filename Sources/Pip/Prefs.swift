@@ -156,6 +156,11 @@ enum Prefs {
         set { d.set(newValue, forKey: "lastGoalReminderDay") }
     }
 
+    static var walkDuration: TimeInterval? {
+        get { d.object(forKey: "walkDuration") as? TimeInterval }
+        set { d.set(newValue, forKey: "walkDuration") }
+    }
+
     static var walkStart: Date? {
         get { d.object(forKey: "walkStart") as? Date }
         set { d.set(newValue, forKey: "walkStart") }

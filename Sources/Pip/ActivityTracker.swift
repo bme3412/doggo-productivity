@@ -68,7 +68,7 @@ final class ActivityTracker: ObservableObject {
     /// Returns true when the prompt is accepted so milestones advance.
     var onDistractionThreshold: ((DistractionThresholdEvent) -> Bool)?
     var onSample: ((ActivitySample) -> Void)?
-    var onWalkFinished: (() -> Void)?
+    var onWalkFinished: ((FocusWalk) -> Void)?
 
     private let interval: TimeInterval = 5
     private let idleCutoff: Double = 120       // seconds without input = away
@@ -96,10 +96,12 @@ final class ActivityTracker: ObservableObject {
     init() {
         let now = Date()
         today = ActivityTracker.load(date: ActivityTracker.dayString(now))
-        if let start = Prefs.walkStart, now < FocusWalk(start: start).end {
-            walk = FocusWalk(start: start)
+        let savedDuration = Prefs.walkDuration ?? FocusWalk.standardDuration
+        if let start = Prefs.walkStart, now < FocusWalk(start: start, duration: savedDuration).end {
+            walk = FocusWalk(start: start, duration: savedDuration)
         } else if Prefs.walkStart != nil {
             Prefs.walkStart = nil
+            Prefs.walkDuration = nil
         }
         syncRedirectMilestones()
     }
@@ -166,11 +168,12 @@ final class ActivityTracker: ObservableObject {
         if !active { save() }
     }
 
-    func startWalk(at date: Date = Date()) {
+    func startWalk(at date: Date = Date(), duration: TimeInterval = FocusWalk.standardDuration) {
         guard walk.map({ $0.remaining(at: date) == 0 }) ?? true else { return }
         resetStreak()
         Prefs.walkStart = date
-        walk = FocusWalk(start: date)
+        Prefs.walkDuration = duration
+        walk = FocusWalk(start: date, duration: duration)
         startWalkTimer()
         checkWalk(at: date)
     }
@@ -182,6 +185,7 @@ final class ActivityTracker: ObservableObject {
         walkCheckTask?.cancel()
         walkCheckTask = nil
         Prefs.walkStart = nil
+        Prefs.walkDuration = nil
         walk = nil
     }
 
@@ -199,7 +203,7 @@ final class ActivityTracker: ObservableObject {
         guard let walk else { return }
         if walk.remaining(at: date) == 0 {
             endWalk()
-            onWalkFinished?()
+            onWalkFinished?(walk)
             return
         }
         guard sessionActive, walkCheckTask == nil,

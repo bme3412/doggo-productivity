@@ -66,7 +66,8 @@ struct LibraryView: View {
                     .frame(minWidth: 245, idealWidth: 280, maxWidth: 345)
                 Group {
                     if let record = store.records.first(where: { $0.id == selection }) {
-                        TranscriptReader(record: record, store: store, onSelect: openTranscript)
+                        TranscriptReader(record: record, store: store, onSelect: openTranscript,
+                                         onAddToToday: { state.addLibraryTodoToToday(id: $0, todo: $1) })
                             .id(record.id)
                     } else {
                         emptyReader
@@ -284,6 +285,13 @@ struct LibraryView: View {
                         Button(item.record.title) { openTranscript(item.record.id) }
                             .buttonStyle(.link).font(.caption)
                     }
+                    Spacer(minLength: 4)
+                    Button {
+                        state.addLibraryTodoToToday(id: item.record.id, todo: item.text)
+                    } label: { Image(systemName: "text.badge.plus") }
+                        .buttonStyle(.borderless)
+                        .help("Add to today’s to-dos")
+                        .accessibilityLabel("Add to today’s to-dos")
                 }
                 .padding(.vertical, 5)
             }

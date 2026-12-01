@@ -26,6 +26,8 @@ enum NudgeAction: Equatable {
     case openCalendarDock
     case openCalendarLink(URL)
     case meetingReady
+    case endWalkAndJoin(URL?)
+    case forceFocusWalk
     case captureFollowUp(String)
     case positiveAck
     case openRedirect(NudgeLink, closeHost: String?)
@@ -169,7 +171,8 @@ final class AppState: ObservableObject {
         tracker.onStreak = { [weak self] event in self?.handleStreak(event) }
         tracker.onDistractionThreshold = { [weak self] event in self?.handleDistractionThreshold(event) ?? false }
         tracker.onSample = { [weak self] sample in self?.handleActivity(sample) }
-        tracker.onWalkFinished = { [weak self] in self?.walkFinished() }
+        tracker.onWalkFinished = { [weak self] walk in self?.walkFinished(walk) }
+        dailyTodos.onCompleted = { [weak self] item in self?.completeSource(of: item) }
         phone.refresh()
         refreshFocusHistory(at: Date())
         if accessory.requiredDays > bestFocusStreak { accessory = .classic }
@@ -279,12 +282,21 @@ final class AppState: ObservableObject {
                 NSWorkspace.shared.open(url)
             }
             react(.celebrate, for: 3)
+        case .endWalkAndJoin(let url):
+            overlay = .none
+            endFocusWalk()
+            if let url, GoalLink.isSafeWebURL(url) { NSWorkspace.shared.open(url) }
+            react(.celebrate, for: 3)
+        case .forceFocusWalk:
+            startFocusWalk(fittingMeetings: false)
         case .meetingReady:
             overlay = .none
             react(.wag, for: 3)
         case .captureFollowUp(let title):
             overlay = .none
-            pendingTodoDraft = "Follow up: \(title) — "
+            if !dailyTodos.add("Follow up: \(title)", source: .meeting(title: title)) {
+                pendingTodoDraft = "Follow up: \(title) — "
+            }
             dock = .todos
             react(.wag, for: 2.5)
         case .positiveAck:
@@ -420,7 +432,12 @@ final class AppState: ObservableObject {
         refreshFocusHistory(at: sample.date)
         updateMood()
         if tracker.deskSeconds < lastCoachReminder { lastCoachReminder = 0 }
-        guard sample.isActive, overlay == .none, tracker.walk == nil else { return }
+        guard sample.isActive, overlay == .none else { return }
+        if tracker.walk != nil {
+            // Walks stay quiet except for a meeting that is about to start.
+            if calendarAssistant { _ = checkMeetingDuringWalk(at: sample.date) }
+            return
+        }
 
         if calendarAssistant, checkCalendarAssistant(at: sample.date) { return }
 
@@ -442,11 +459,28 @@ final class AppState: ObservableObject {
             }
         }
         if let timeAvailable, reminders.automatic, Prefs.lastGoalReminderDay != ActivityTracker.dayString(sample.date),
-           let next = goalStepToSuggest(fitting: timeAvailable) {
+           let next = goalStepToSuggest(fitting: timeAvailable, at: sample.date) {
             showGoalReminder(next, at: sample.date, scheduled: false)
             return
         }
         if coachReminders { remindAtDesk() }
+    }
+
+    private func checkMeetingDuringWalk(at date: Date) -> Bool {
+        guard calendarSync.isAuthorized, let upcoming = calendarSync.upcomingRunwayEvent(at: date),
+              !runwayNotified.contains(upcoming.id) else { return false }
+        runwayNotified.insert(upcoming.id)
+        let minutes = max(1, Int(ceil(upcoming.startDate.timeIntervalSince(date) / 60)))
+        let meetingURL = upcoming.link.flatMap { $0.isMeeting ? $0.url : nil }
+        overlay = .bubble(Nudge(
+            mood: .alert,
+            action: "stops mid-walk",
+            text: "“\(upcoming.title)” starts in \(minutes) min (\(upcoming.timeLabel)). Let’s head back.",
+            primary: meetingURL.map { _ in ("End walk & join", .endWalkAndJoin(meetingURL)) } ?? ("End walk", .endWalkAndJoin(nil)),
+            secondary: ("Keep walking", .dismiss)
+        ))
+        autoDismiss(after: 45)
+        return true
     }
 
     private func checkCalendarAssistant(at date: Date) -> Bool {
@@ -511,10 +545,10 @@ final class AppState: ObservableObject {
         return false
     }
 
-    private func goalStepToSuggest(fitting seconds: TimeInterval) -> NextGoalStep? {
+    private func goalStepToSuggest(fitting seconds: TimeInterval, at date: Date = Date()) -> NextGoalStep? {
         func fits(_ candidate: NextGoalStep) -> Bool {
             let minutes = GoalStep.validEstimate(candidate.step.estimatedMinutes) ?? 1
-            return Double(minutes) * 60 <= seconds
+            return Double(minutes) * 60 <= seconds && goalBook.isInTimeWindow(candidate.reference, at: date)
         }
         if let pinned = goalBook.next {
             return pinned.checkInAt == nil && fits(pinned) ? pinned : nil
@@ -590,13 +624,38 @@ final class AppState: ObservableObject {
     }
 
     func startFocusWalk() {
+        startFocusWalk(fittingMeetings: true)
+    }
+
+    /// Starts a walk, shortening it to end before the next meeting when the calendar assistant is on.
+    private func startFocusWalk(fittingMeetings: Bool) {
+        let now = Date()
+        let meeting = fittingMeetings && calendarAssistant ? calendarSync.nextTimedEvent(after: now) : nil
+        let plan = FocusWalk.plan(at: now, nextMeetingStart: meeting?.startDate)
+        if case .tooClose(let minutes) = plan, let meeting {
+            overlay = .bubble(Nudge(
+                mood: .alert, action: "glances at the calendar",
+                text: "“\(meeting.title)” starts in \(minutes) min. Let’s walk after it.",
+                primary: ("Got it", .dismiss), secondary: ("Walk anyway", .forceFocusWalk)
+            ))
+            autoDismiss(after: 18)
+            return
+        }
         barkTask?.cancel()
         bubbleTask?.cancel()
         redirectTask?.cancel()
         redirectTask = nil
         cancelPairPlay()
         overlay = .none
-        tracker.startWalk()
+        if case .shortened(let duration) = plan, let meeting {
+            tracker.startWalk(at: now, duration: duration)
+            let minutes = Int(duration / 60)
+            showReminder(mood: .walking, action: "picks a shorter route",
+                         text: "A \(minutes)-minute walk, back before “\(meeting.title)”.")
+            autoDismiss(after: 6)
+        } else {
+            tracker.startWalk(at: now)
+        }
         updateMood()
     }
 
@@ -606,11 +665,46 @@ final class AppState: ObservableObject {
         updateMood()
     }
 
-    private func walkFinished() {
+    private func walkFinished(_ walk: FocusWalk) {
         if overlay == .none {
-            showReminder(mood: .wag, action: "wags after the walk", text: "That’s 25 minutes. Good walk!")
+            showReminder(mood: .wag, action: "wags after the walk", text: "That’s \(walk.minutes) minutes. Good walk!")
         } else {
             react(.wag, for: 4)
+        }
+    }
+
+    // MARK: - Today list
+
+    /// Send a Library to-do to today's list. Returns false when the list is full or can't be saved.
+    @discardableResult
+    func addLibraryTodoToToday(id: Int64, todo: String) -> Bool {
+        addToToday(todo, source: .library(id: id, todo: todo))
+    }
+
+    /// Send a goal step to today's list. Returns false when the list is full or can't be saved.
+    @discardableResult
+    func addGoalStepToToday(_ reference: GoalStepReference, title: String) -> Bool {
+        addToToday(title, source: .goalStep(reference))
+    }
+
+    private func addToToday(_ title: String, source: DailyTodos.Source) -> Bool {
+        guard dailyTodos.add(title, source: source) else { return false }
+        dock = .todos
+        react(.wag, for: 2)
+        return true
+    }
+
+    private func completeSource(of item: DailyTodos.Item) {
+        switch item.source {
+        case .library(let id, let todo):
+            guard var record = library.records.first(where: { $0.id == id }),
+                  record.todos.contains(todo), !record.doneTodos.contains(todo) else { return }
+            record.doneTodos.append(todo)
+            library.update(record)
+        case .goalStep(let reference):
+            finishGoalStep(reference)
+        case .meeting, nil:
+            break
         }
     }
 
@@ -624,6 +718,8 @@ final class AppState: ObservableObject {
     }
 
     private func remindAtDesk() {
+        // Hold reminders during a meeting; they come back once it ends.
+        if calendarAssistant, calendarSync.currentEvent(at: Date()) != nil { return }
         guard let due = CoachReminder.latest(at: tracker.deskSeconds), due.time > lastCoachReminder else { return }
         lastCoachReminder = due.time
         switch due.reminder {
@@ -788,35 +884,26 @@ final class AppState: ObservableObject {
 
     /// Ask the dogs right now for a time-aware goal, workout, or study action.
     func suggestGoalAction() {
-        let host = tracker.streakHost.flatMap { $0 == tracker.currentKey ? $0 : nil }
-        let siteVisits = host.flatMap { tracker.today.siteVisits?[$0]?.count } ?? 0
-        let siteSeconds = host.flatMap { tracker.today.sites[$0] } ?? 0
-        let visits = tracker.today.distractingVisits(matching: Prefs.isDistracting)
-        let seconds = tracker.today.distractingSeconds(matching: Prefs.isDistracting)
-        let event = DistractionThresholdEvent(
-            trigger: .visits,
-            host: host,
-            currentSiteVisits: siteVisits,
-            currentSiteSeconds: siteSeconds,
-            totalVisits: visits,
-            totalSeconds: seconds,
-            date: Date(),
-            isDemo: true
-        )
-        redirectTask?.cancel()
-        redirectTask = nil
-        overlay = .none
-        _ = handleDistractionThreshold(event)
+        runGoalRedirect(padToThresholds: false)
     }
 
     /// Preview a time-aware goal redirect speech bubble immediately.
     func demoGoalRedirect() {
+        runGoalRedirect(padToThresholds: true)
+    }
+
+    /// Runs the redirect pipeline on demand. The demo pads totals to the configured thresholds so it
+    /// looks like a real nudge; an on-demand suggestion shows a time-of-day badge instead of counts.
+    private func runGoalRedirect(padToThresholds: Bool) {
         let host = tracker.streakHost.flatMap { $0 == tracker.currentKey ? $0 : nil }
         let siteVisits = host.flatMap { tracker.today.siteVisits?[$0]?.count } ?? 0
         let siteSeconds = host.flatMap { tracker.today.sites[$0] } ?? 0
-        let visits = max(Prefs.distractionVisitInterval, tracker.today.distractingVisits(matching: Prefs.isDistracting))
-        let seconds = max(TimeInterval(Prefs.distractionMinuteInterval * 60),
-                          tracker.today.distractingSeconds(matching: Prefs.isDistracting))
+        var visits = tracker.today.distractingVisits(matching: Prefs.isDistracting)
+        var seconds = tracker.today.distractingSeconds(matching: Prefs.isDistracting)
+        if padToThresholds {
+            visits = max(Prefs.distractionVisitInterval, visits)
+            seconds = max(TimeInterval(Prefs.distractionMinuteInterval * 60), seconds)
+        }
         let event = DistractionThresholdEvent(
             trigger: .visits,
             host: host,
@@ -825,7 +912,8 @@ final class AppState: ObservableObject {
             totalVisits: visits,
             totalSeconds: seconds,
             date: Date(),
-            isDemo: true
+            isDemo: true,
+            showsDistractionCount: padToThresholds
         )
         redirectTask?.cancel()
         redirectTask = nil

@@ -137,6 +137,8 @@ struct TranscriptReader: View {
     let record: TranscriptRecord
     @ObservedObject var store: LibraryStore
     var onSelect: (Int64) -> Void
+    /// Sends one of this transcript's to-dos to today's list; false when it couldn't be added.
+    var onAddToToday: ((Int64, String) -> Bool)? = nil
 
     @State private var tab: ReaderTab = .summary
     @State private var summaryDocument: ReaderDocument?
@@ -316,6 +318,16 @@ struct TranscriptReader: View {
                             if !store.update(updated) { problem = "Doggo couldn’t update this to-do." }
                         } label: {
                             Label(todo, systemImage: record.doneTodos.contains(todo) ? "checkmark.circle.fill" : "circle")
+                        }
+                    }
+                }
+                let open = record.todos.filter { !record.doneTodos.contains($0) }
+                if let onAddToToday, !open.isEmpty {
+                    Menu("Add to Today") {
+                        ForEach(open, id: \.self) { todo in
+                            Button(todo) {
+                                if !onAddToToday(record.id, todo) { problem = "Today’s to-do list is full." }
+                            }
                         }
                     }
                 }

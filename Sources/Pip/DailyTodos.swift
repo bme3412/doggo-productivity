@@ -4,20 +4,29 @@ import Combine
 /// Today's checklist, kept beside the dogs. Unfinished items carry into the next day.
 @MainActor
 final class DailyTodos: ObservableObject {
+    /// Where an item came from, so finishing it can also finish the original.
+    enum Source: Codable, Equatable {
+        case library(id: Int64, todo: String)
+        case goalStep(GoalStepReference)
+        case meeting(title: String)
+    }
+
     struct Item: Codable, Identifiable, Equatable {
         var id = UUID()
         var title: String
         var done = false
         var pinned = false
+        var source: Source?
 
-        init(id: UUID = UUID(), title: String, done: Bool = false, pinned: Bool = false) {
+        init(id: UUID = UUID(), title: String, done: Bool = false, pinned: Bool = false, source: Source? = nil) {
             self.id = id
             self.title = title
             self.done = done
             self.pinned = pinned
+            self.source = source
         }
 
-        private enum CodingKeys: String, CodingKey { case id, title, done, pinned }
+        private enum CodingKeys: String, CodingKey { case id, title, done, pinned, source }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -25,6 +34,7 @@ final class DailyTodos: ObservableObject {
             title = try c.decode(String.self, forKey: .title)
             done = try c.decodeIfPresent(Bool.self, forKey: .done) ?? false
             pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+            source = try? c.decodeIfPresent(Source.self, forKey: .source)
         }
     }
 
@@ -40,6 +50,8 @@ final class DailyTodos: ObservableObject {
     private let file: URL
     private var day: String
     private var canWrite = true
+    /// Called when an item is checked off, so its source can be marked done too.
+    var onCompleted: ((Item) -> Void)?
 
     var openCount: Int { items.filter { !$0.done }.count }
     var doneCount: Int { items.filter(\.done).count }
@@ -79,11 +91,19 @@ final class DailyTodos: ObservableObject {
     }
 
     func add(_ title: String) {
-        guard canWrite else { return }
+        add(title, source: nil)
+    }
+
+    /// Adds an item, or returns true without adding when an open item already has the same source.
+    @discardableResult
+    func add(_ title: String, source: Source?) -> Bool {
+        guard canWrite else { return false }
+        if let source, items.contains(where: { !$0.done && $0.source == source }) { return true }
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, items.count < Self.limit else { return }
-        items.append(Item(title: title))
+        guard !title.isEmpty, items.count < Self.limit else { return false }
+        items.append(Item(title: title, source: source))
         save()
+        return true
     }
 
     func toggle(_ id: UUID) {
@@ -93,6 +113,7 @@ final class DailyTodos: ObservableObject {
         if updated[index].done { updated[index].pinned = false }
         items = updated
         save()
+        if updated[index].done { onCompleted?(updated[index]) }
     }
 
     func togglePin(_ id: UUID) {

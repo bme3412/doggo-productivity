@@ -232,6 +232,11 @@ final class GoalBook: ObservableObject {
         return NextGoalStep(reference: reference, goalTitle: plan.title, step: step, checkInAt: checkIn)
     }
 
+    /// Whether the step's goal allows reminders at `date` (goals default to any time).
+    func isInTimeWindow(_ reference: GoalStepReference, at date: Date) -> Bool {
+        plans.first { $0.id == reference.goalID }?.timeWindow.matches(date) ?? true
+    }
+
     func firstPending(matching predicate: (NextGoalStep) -> Bool) -> NextGoalStep? {
         for plan in plans {
             if let step = plan.steps.first(where: { $0.status == .pending }) {

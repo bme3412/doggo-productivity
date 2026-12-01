@@ -14,10 +14,12 @@ struct DistractionThresholdEvent {
     let totalSeconds: TimeInterval
     let date: Date
     let isDemo: Bool
+    /// False for an on-demand suggestion, where today's distraction totals aren't the point.
+    let showsDistractionCount: Bool
 
     init(trigger: Trigger, host: String?, currentSiteVisits: Int = 0, currentSiteSeconds: TimeInterval = 0,
          totalVisits: Int, totalSeconds: TimeInterval,
-         date: Date = Date(), isDemo: Bool = false) {
+         date: Date = Date(), isDemo: Bool = false, showsDistractionCount: Bool = true) {
         self.trigger = trigger
         self.host = host
         self.currentSiteVisits = currentSiteVisits
@@ -26,13 +28,14 @@ struct DistractionThresholdEvent {
         self.totalSeconds = totalSeconds
         self.date = date
         self.isDemo = isDemo
+        self.showsDistractionCount = showsDistractionCount
     }
 
     var totalMinutes: Int { Int(totalSeconds / 60) }
     var currentSiteMinutes: Int { Int(currentSiteSeconds / 60) }
 
     var summaryBadge: String {
-        if totalVisits == 0 && totalSeconds < 1 {
+        if !showsDistractionCount || (totalVisits == 0 && totalSeconds < 1) {
             let bucket = DistractionRedirectEngine.timeContext(for: date).bucket
             return bucket.prefix(1).uppercased() + bucket.dropFirst() + " pick"
         }

@@ -40,6 +40,9 @@ enum DoggoSelfTestRunner {
         testActivityAndVisitTracking()
         testGoalReminderSchedule()
         testDistractionRedirectSafety()
+        testTodaySourcesAndCompletion()
+        testMeetingAwareWalks()
+        testGoalTimeWindows()
 
         print("DoggoSelfTest: \(passed) passed, \(failed) failed")
         if failed > 0 { exit(1) }
@@ -299,6 +302,98 @@ enum DoggoSelfTestRunner {
             corruptStore.add("Should not wipe")
             let rawAfter = try? String(contentsOf: corruptFile, encoding: .utf8)
             expect(rawAfter == "{not valid json", "DailyTodos refuses to overwrite corrupt file")
+        }
+    }
+
+    @MainActor
+    private static func testTodaySourcesAndCompletion() {
+        withTempDirectory { dir in
+            let file = dir.appendingPathComponent("todos.json")
+            let reference = GoalStepReference(goalID: UUID(), stepID: UUID())
+            let store = DailyTodos(file: file)
+            var completed: [DailyTodos.Item] = []
+            store.onCompleted = { completed.append($0) }
+            expect(store.add("Read chapter 2", source: .library(id: 7, todo: "Read chapter 2")), "Library to-do added")
+            expect(store.add("Read chapter 2 again", source: .library(id: 7, todo: "Read chapter 2")),
+                   "Adding the same source reports success")
+            store.add("Outline essay", source: .goalStep(reference))
+            store.add("Follow up: Sync", source: .meeting(title: "Sync"))
+            store.add("Plain item")
+            expect(store.items.count == 4, "An open item with the same source isn't added twice")
+
+            let reloaded = DailyTodos(file: file)
+            expect(reloaded.items.map(\.source) == [.library(id: 7, todo: "Read chapter 2"), .goalStep(reference),
+                                                     .meeting(title: "Sync"), nil],
+                   "Every to-do source survives a reload")
+
+            store.toggle(store.items[1].id)
+            expect(completed.count == 1 && completed[0].source == .goalStep(reference),
+                   "Checking off an item reports its source")
+            store.toggle(store.items[1].id)
+            expect(completed.count == 1, "Unchecking an item doesn't report completion")
+
+            let legacy = dir.appendingPathComponent("legacy.json")
+            try? Data(#"{"day":"2026-12-01","items":[{"title":"Old item"}]}"#.utf8).write(to: legacy)
+            let legacyStore = DailyTodos(file: legacy)
+            expect(legacyStore.storageError == nil && legacyStore.items.first?.source == nil,
+                   "To-dos saved before sources existed still load")
+        }
+    }
+
+    @MainActor
+    private static func testMeetingAwareWalks() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        expect(FocusWalk.plan(at: now, nextMeetingStart: nil) == .full, "No meeting keeps the full walk")
+        expect(FocusWalk.plan(at: now, nextMeetingStart: now.addingTimeInterval(40 * 60)) == .full,
+               "A distant meeting keeps the full walk")
+        expect(FocusWalk.plan(at: now, nextMeetingStart: now.addingTimeInterval(16.5 * 60)) == .shortened(14 * 60),
+               "A meeting in 16.5 min shortens the walk to 14 min")
+        expect(FocusWalk.plan(at: now, nextMeetingStart: now.addingTimeInterval(6 * 60)) == .tooClose(minutesUntil: 6),
+               "A meeting in 6 min is too close for a walk")
+
+        let walk = FocusWalk(start: now, duration: 14 * 60)
+        expect(walk.end == now.addingTimeInterval(14 * 60) && walk.minutes == 14
+                   && walk.remaining(at: now.addingTimeInterval(60)) == 13 * 60,
+               "A shortened walk ends and counts down on its own length")
+        expect(FocusWalk(start: now).duration == FocusWalk.standardDuration, "Walks default to 25 minutes")
+
+        func event(_ id: String, _ start: Double, _ end: Double, allDay: Bool = false) -> CalendarSync.SyncedEvent {
+            CalendarSync.SyncedEvent(id: id, eventIdentifier: id, calendarID: "fixture", title: id,
+                                     startDate: now.addingTimeInterval(start * 60),
+                                     endDate: now.addingTimeInterval(end * 60), isAllDay: allDay,
+                                     calendarTitle: "Fixture", colorHex: 0, link: nil, isEditable: false)
+        }
+        let events = [event("All day", -600, 600, allDay: true), event("Standup", -10, 5),
+                      event("Later", 60, 90), event("Review", 20, 50)]
+        expect(CalendarSync.currentEvent(in: events, at: now)?.id == "Standup",
+               "The in-progress timed event is found, ignoring all-day events")
+        expect(CalendarSync.nextTimedEvent(in: events, after: now)?.id == "Review",
+               "The soonest upcoming timed event is found")
+        expect(CalendarSync.currentEvent(in: events, at: now.addingTimeInterval(10 * 60)) == nil,
+               "No event is in progress between meetings")
+    }
+
+    @MainActor
+    private static func testGoalTimeWindows() {
+        withTempDirectory { dir in
+            let book = GoalBook(file: dir.appendingPathComponent("goals.json"))
+            guard let goalID = book.addGoal("Morning run") else {
+                expect(false, "Goal fixture saved")
+                return
+            }
+            let step = GoalStep(title: "Run 2 miles")
+            book.addSteps([step], to: goalID)
+            book.updateGoalSchedule(goalID, timeWindow: .morning)
+            let reference = GoalStepReference(goalID: goalID, stepID: step.id)
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = .current
+            let day = calendar.date(from: DateComponents(year: 2026, month: 12, day: 1))!
+            let nine = calendar.date(byAdding: .hour, value: 9, to: day)!
+            let eight = calendar.date(byAdding: .hour, value: 20, to: day)!
+            expect(book.isInTimeWindow(reference, at: nine), "A morning goal can be suggested at 9 am")
+            expect(!book.isInTimeWindow(reference, at: eight), "A morning goal isn't suggested at 8 pm")
+            let unknown = GoalStepReference(goalID: UUID(), stepID: UUID())
+            expect(book.isInTimeWindow(unknown, at: eight), "An unknown goal doesn't block suggestions")
         }
     }
 

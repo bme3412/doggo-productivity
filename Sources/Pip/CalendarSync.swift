@@ -315,6 +315,24 @@ final class CalendarSync: ObservableObject {
 
     // MARK: - Proactive assistant queries
 
+    /// Timed event in progress at `now`.
+    func currentEvent(at now: Date) -> SyncedEvent? {
+        Self.currentEvent(in: events(on: now), at: now)
+    }
+
+    /// Next timed event that hasn't started yet today.
+    func nextTimedEvent(after now: Date) -> SyncedEvent? {
+        Self.nextTimedEvent(in: events(on: now), after: now)
+    }
+
+    static func currentEvent(in events: [SyncedEvent], at now: Date) -> SyncedEvent? {
+        events.first { !$0.isAllDay && $0.startDate <= now && now < $0.endDate }
+    }
+
+    static func nextTimedEvent(in events: [SyncedEvent], after now: Date) -> SyncedEvent? {
+        events.filter { !$0.isAllDay && $0.startDate > now }.min { $0.startDate < $1.startDate }
+    }
+
     /// Timed event starting in 1...8 minutes.
     func upcomingRunwayEvent(at now: Date) -> SyncedEvent? {
         guard isAuthorized else { return nil }

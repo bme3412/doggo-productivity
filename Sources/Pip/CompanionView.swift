@@ -90,7 +90,6 @@ struct CompanionView: View {
         .padding(.vertical, Self.verticalInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
         .onChange(of: appearance.visibleDogs.map(\.id)) { _, _ in petting = nil }
-        .onChange(of: tracker.today.date) { _, _ in dailyTodos.rollIfNeeded() }
     }
 
     /// Dogs, then the switches underneath them. To-dos and the calendar open on request.
@@ -839,6 +838,15 @@ private struct TodoRowView: View {
     let onDelete: () -> Void
     @State private var hovered = false
 
+    private var sourceSymbol: String? {
+        switch item.source {
+        case .library: return "book"
+        case .goalStep: return "flag"
+        case .meeting: return "calendar"
+        case nil: return nil
+        }
+    }
+
     var body: some View {
         HStack(spacing: 6) {
             Button(action: onToggle) {
@@ -850,6 +858,12 @@ private struct TodoRowView: View {
                         .lineLimit(1)
                         .foregroundStyle(item.done ? Theme.faint : Theme.ink)
                     Spacer(minLength: 0)
+                    if let symbol = sourceSymbol {
+                        Image(systemName: symbol)
+                            .font(.system(size: 10))
+                            .foregroundStyle(Theme.faint)
+                            .accessibilityHidden(true)
+                    }
                 }
                 .font(.system(size: 12, weight: item.pinned && !item.done ? .semibold : .medium))
                 .frame(maxHeight: .infinity)
