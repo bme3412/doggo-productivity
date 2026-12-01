@@ -193,6 +193,8 @@ struct CompanionView: View {
         switch state.mood {
         case .celebrate, .wag, .excited, .happy, .drowsy, .coverEyes, .stretch:
             return state.mood
+        case .spin, .beg, .rollOver, .playDead, .playBow, .dance:
+            return state.mood
         case .highFive, .fetch:
             return .wag
         case .bark, .alert:
@@ -557,6 +559,9 @@ struct MenuView: View {
             HStack(spacing: 6) {
                 compactOption("Today", systemImage: "chart.bar") { state.perform(.openWarden) }
                 compactOption("Goals", systemImage: "flag") { state.perform(.openGoals) }
+            }
+            HStack(spacing: 6) {
+                compactOption("Tricks", systemImage: "star") { state.perform(.openTricks) }
             }
         }
         .padding(.vertical, 4)
@@ -973,6 +978,7 @@ struct PanelCard: View {
         case .accessories: return "Accessories"
         case .coach: return "Coach reminders"
         case .nextStep: return "What’s my next step?"
+        case .tricks: return "Tricks"
         }
     }
 
@@ -998,6 +1004,7 @@ struct PanelCard: View {
                                       openWebsites: { state.perform(.openWebsites) })
                 }
             case .accessories: AccessoriesPanel(state: state)
+            case .tricks: TricksPanel(state: state)
             case .coach: CoachPanel(state: state, tracker: state.tracker)
             case .nextStep: NextGoalStepPanel(state: state, book: state.goalBook)
             }

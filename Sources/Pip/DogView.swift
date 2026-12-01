@@ -350,7 +350,7 @@ private struct DogPose {
 
     init(mood: Mood) {
         switch mood {
-        case .nap, .sigh, .drowsy, .mopey, .stretch, .cuddle: self = .lying
+        case .nap, .sigh, .drowsy, .mopey, .stretch, .cuddle, .rollOver, .playDead: self = .lying
         case .walking, .zoomies: self = .trotting
         case .playBow: self = .playBowing
         case .dance: self = .dancing
@@ -616,16 +616,21 @@ private struct DogPainter {
     // MARK: Paint
 
     private var napping: Bool { mood == .nap || mood == .drowsy }
-    private var playful: Bool { [.excited, .happy, .petting, .wag, .highFive, .celebrate, .playBow, .dance, .zoomies].contains(mood) }
+    private var playful: Bool {
+        [.excited, .happy, .petting, .wag, .highFive, .celebrate, .playBow, .dance, .zoomies, .spin, .beg, .rollOver]
+            .contains(mood)
+    }
     private var stretch: Double {
         mood == .stretch ? kf(min(1, max(0, since / 3)), [(0, 0), (0.35, 1), (0.7, 0.9), (1, 0)]) : 0
     }
 
     var movement: DogMovement {
         switch mood {
-        case .nap, .sigh, .drowsy, .mopey, .stretch, .cuddle:
+        case .nap, .sigh, .drowsy, .mopey, .stretch, .cuddle, .rollOver, .playDead:
             let thump: Double
-            if mood == .cuddle {
+            if mood == .rollOver {
+                thump = -20 + 40 * wave(0.3)
+            } else if mood == .cuddle {
                 thump = -14 * wave(2.4)
             } else if napping {
                 thump = kf(phase(5), [(0, 0), (0.7, 0), (0.76, -24), (0.82, 0), (0.88, -16), (1, 0)])
@@ -639,6 +644,7 @@ private struct DogPainter {
                                    headAngle: -7 + 5 * wave(3.2),
                                    headLift: 2 * wave(3.2))
             }
+            if mood == .playDead || mood == .rollOver { return DogMovement(tail: tail) }
             if mood == .stretch { return DogMovement(tail: tail, headAngle: -12 * stretch, headLift: -7 * stretch) }
             if mood == .mopey { return DogMovement(tail: tail, headAngle: 7, headLift: 5) }
             if napping { return DogMovement(tail: tail) }
@@ -674,15 +680,17 @@ private struct DogPainter {
                                         control: look == nil ? CGPoint(x: 132, y: 68) : CGPoint(x: 134, y: 70),
                                         angle: wag)
             let jumping = mood == .excited || mood == .celebrate
-            let bounce = jumping ? 9 * wave(0.51) : (mood == .happy ? 4 * wave(1.1) : 0)
+            let begging = mood == .beg
+            let bounce = jumping ? 9 * wave(0.51) : (mood == .happy ? 4 * wave(1.1) : (begging ? 3 * wave(0.6) : 0))
             let lean = mood == .petting ? 1 - pow(1 - min(1, max(0, since / 0.4)), 3) : 0
             let bow = fetch ? kf(phase(3), [(0, 0), (0.55, 0), (0.68, 1), (0.8, 1), (1, 0)]) : 0
             let tilt = kf(phase(2.4), [(0, 0), (0.3, -10), (0.6, 5), (1, 0)]) * (bark ? 0.3 : 1)
             let pop = bark ? -4 * kf(phase(0.9), [(0, 0), (0.1, 1), (0.3, 0), (1, 0)]) : 0
-            let pawLift = mood == .highFive ? kf(min(1, max(0, since / 0.35)), [(0, 0), (1, 1)]) : 0
+            let raise = kf(min(1, max(0, since / 0.35)), [(0, 0), (1, 1)])
+            let pawLift = mood == .highFive ? raise : (begging ? 0.55 * raise : 0)
             return DogMovement(tail: tail, lean: lean, bounce: bounce, bow: bow,
-                               headAngle: mood == .petting ? petTilt : tilt,
-                               headLift: pop + (mood == .alert ? -6 : 0), pawLift: pawLift)
+                               headAngle: mood == .petting ? petTilt : (begging ? -8 : tilt),
+                               headLift: pop + (mood == .alert ? -6 : 0) + (begging ? -3 : 0), pawLift: pawLift)
         }
     }
 
@@ -696,7 +704,8 @@ private struct DogPainter {
         c.translateBy(x: 60, y: 10)
         drawGroundShadow(c, movement: movement)
 
-        with(c, pivot: CGPoint(x: 80, y: 96), rotate: -8 * movement.lean,
+        with(c, pivot: trickPivot, scaleX: trickScale.x, scaleY: trickScale.y) { tricked in
+        with(tricked, pivot: CGPoint(x: 80, y: 96), rotate: -8 * movement.lean,
              dx: -7 * movement.lean, dy: -movement.bounce) { leaned in
             with(leaned, pivot: CGPoint(x: 95, y: 92), rotate: -7 * movement.bow, dy: 5 * movement.bow) { body in
                 let tail = movement.tail
@@ -704,7 +713,8 @@ private struct DogPainter {
                     drawTail($0, from: tail.base, to: tail.tip, control: tail.control)
                 }
                 switch mood {
-                case .nap, .sigh, .drowsy, .mopey, .stretch, .cuddle: drawLying(body, movement: movement)
+                case .nap, .sigh, .drowsy, .mopey, .stretch, .cuddle, .rollOver, .playDead:
+                    drawLying(body, movement: movement)
                 case .walking: drawTrotting(body, movement: movement)
                 case .zoomies: drawZoomies(body, movement: movement)
                 case .playBow: drawPlayBow(body, movement: movement)
@@ -713,6 +723,24 @@ private struct DogPainter {
                 }
             }
         }
+        }
+    }
+
+    /// Whole-body flips for tricks: a spin turns the dog around, rolling over and playing dead show the belly.
+    private var trickScale: (x: Double, y: Double) {
+        switch mood {
+        case .spin:
+            // Never collapse to zero width mid-turn, or the dog blinks out of existence.
+            let turn = cos(2 * .pi * min(since, 2.4) / 1.2)
+            return ((turn < 0 ? -1 : 1) * max(0.12, abs(turn)), 1)
+        case .rollOver: return (1, cos(2 * .pi * kf(min(1, since / 1.4), [(0, 0), (1, 1)])))
+        case .playDead: return (1, 1 - 2 * kf(min(1, since / 0.5), [(0, 0), (1, 1)]))
+        default: return (1, 1)
+        }
+    }
+
+    private var trickPivot: CGPoint {
+        mood == .spin ? CGPoint(x: 88, y: 60) : CGPoint(x: 80, y: 73)
     }
 
     func drawGroundShadow(_ c: GraphicsContext, movement: DogMovement) {
@@ -775,8 +803,16 @@ private struct DogPainter {
 
         fill(placed(c, \.haunch), ellipse(116, 86, 16, 6.5), shadowCoat)
         let paws = placed(c, \.paws)
-        fill(paws, rrect(22 - 12 * stretch, 84, 40 + 8 * stretch, 9, 4.5), shadowCoat)
-        fill(paws, rrect(14 - 20 * stretch, 80, 44 + 14 * stretch, 10, 5), lightCoat)
+        if mood == .playDead {
+            // Four legs in the air once the body flips belly-up.
+            for (x, shade) in [(26.0, shadowCoat), (40.0, lightCoat), (102.0, shadowCoat), (116.0, lightCoat)] {
+                fill(c, rrect(x, 80, 9, 15, 4.5), shade)
+                fill(c, ellipse(x + 4.5, 95, 5.5, 3), snout)
+            }
+        } else {
+            fill(paws, rrect(22 - 12 * stretch, 84, 40 + 8 * stretch, 9, 4.5), shadowCoat)
+            fill(paws, rrect(14 - 20 * stretch, 80, 44 + 14 * stretch, 10, 5), lightCoat)
+        }
         if look?.chestPatch == true { fill(torso, ellipse(61, 75, 9, 6), Color(hex: 0xDBD0C1)) }
         if let harness = look?.harness {
             stroke(torso, path {
@@ -821,6 +857,11 @@ private struct DogPainter {
                 // Happy upturned snuggle eyes & extra warm blush
                 stroke(h, path { $0.move(to: CGPoint(x: 33, y: 64)); $0.addQuadCurve(to: CGPoint(x: 41.5, y: 64), control: CGPoint(x: 37.2, y: 59.5)) }, ink, 2)
                 fill(h, ellipse(43, 73, 5.2, 3.0), blush.opacity(0.85))
+            } else if mood == .playDead {
+                // Eyes squeezed shut and a floppy tongue: very convincingly dead.
+                stroke(h, path { $0.move(to: CGPoint(x: 33, y: 61)); $0.addLine(to: CGPoint(x: 41, y: 66)) }, ink, 1.8)
+                stroke(h, path { $0.move(to: CGPoint(x: 33, y: 66)); $0.addLine(to: CGPoint(x: 41, y: 61)) }, ink, 1.8)
+                fill(h, ellipse(26, 82, 3, 5), tongue)
             } else if napping || stretch > 0.2 {
                 stroke(h, path { $0.move(to: CGPoint(x: 33, y: 64)); $0.addQuadCurve(to: CGPoint(x: 41, y: 64), control: CGPoint(x: 37, y: 67)) }, ink, 2)
             } else {
@@ -830,7 +871,9 @@ private struct DogPainter {
                     fill(e, ellipse(38.2, 61.8, 1.1, 1.1), .white)
                 }
                 // Sad, upturned brow
-                stroke(h, path { $0.move(to: CGPoint(x: 32, y: 55.5)); $0.addLine(to: CGPoint(x: 41.5, y: 57.5)) }, browColor, 2)
+                if mood != .rollOver {
+                    stroke(h, path { $0.move(to: CGPoint(x: 32, y: 55.5)); $0.addLine(to: CGPoint(x: 41.5, y: 57.5)) }, browColor, 2)
+                }
             }
             if mood != .cuddle {
                 fill(h, ellipse(44, 74, 4, 2.5), blush)
@@ -889,6 +932,10 @@ private struct DogPainter {
         let paws = placed(b, \.paws)
         var back = paws
         back.translateBy(x: 0, y: tapBack)
+        if mood == .beg {
+            // Both front paws up: the back paw rises too and tucks toward the chest.
+            back.translateBy(x: -6 * movement.pawLift / 0.55, y: -14 * movement.pawLift / 0.55)
+        }
         fill(back, rrect(84, 68, 10, 24, 5), shadowCoat)
         fill(back, ellipse(90, 92, 8, 3.5), artwork == .classic ? Color(hex: 0xEFE2CF) : lightCoat)
         let lift = movement.pawLift

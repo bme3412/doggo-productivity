@@ -43,6 +43,7 @@ enum DoggoSelfTestRunner {
         testTodaySourcesAndCompletion()
         testMeetingAwareWalks()
         testGoalTimeWindows()
+        testDogTricks()
 
         print("DoggoSelfTest: \(passed) passed, \(failed) failed")
         if failed > 0 { exit(1) }
@@ -395,6 +396,19 @@ enum DoggoSelfTestRunner {
             let unknown = GoalStepReference(goalID: UUID(), stepID: UUID())
             expect(book.isInTimeWindow(unknown, at: eight), "An unknown goal doesn't block suggestions")
         }
+    }
+
+    private static func testDogTricks() {
+        expect(DogTrick.unlocked(bestStreak: 0) == [.shake, .spin, .playBow, .beg], "Four tricks are known from the start")
+        expect(DogTrick.unlocked(bestStreak: 3).contains(.dance) && !DogTrick.unlocked(bestStreak: 3).contains(.rollOver),
+               "Dance is learned at a 3-day streak")
+        expect(DogTrick.unlocked(bestStreak: 5).contains(.rollOver) && !DogTrick.unlocked(bestStreak: 9).contains(.playDead),
+               "Roll over is learned at 5 days; play dead needs 10")
+        expect(DogTrick.unlocked(bestStreak: 10).count == DogTrick.allCases.count, "Every trick is known by 10 days")
+        expect(DogTrick.learned(from: 2, to: 5) == [.dance, .rollOver], "Crossing two thresholds learns both tricks")
+        expect(DogTrick.learned(from: 5, to: 6).isEmpty, "No trick is learned between thresholds")
+        expect(DogTrick.allCases.filter(\.isSoloPlay).allSatisfy { $0.requiredStreak <= 3 },
+               "Solo play only uses early tricks")
     }
 
     @MainActor

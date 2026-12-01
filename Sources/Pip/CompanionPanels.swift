@@ -120,6 +120,50 @@ struct AccessoriesPanel: View {
                 .buttonStyle(.plain)
                 .disabled(!unlocked)
             }
+            let upcoming = DogTrick.allCases.filter { $0.requiredStreak > state.bestFocusStreak }
+            if let next = upcoming.first {
+                Button { state.perform(.openTricks) } label: {
+                    Label("Next trick: \(next.title.lowercased()) at \(next.requiredStreak) days",
+                          systemImage: "star")
+                        .font(.system(size: 12)).foregroundStyle(Theme.trail)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+struct TricksPanel: View {
+    @ObservedObject var state: AppState
+
+    private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Ask for a trick. Keep a focus streak going to teach new ones.")
+                .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            LazyVGrid(columns: columns, spacing: 8) {
+                ForEach(DogTrick.allCases) { trick in
+                    let learned = trick.requiredStreak <= state.bestFocusStreak
+                    Button { state.performTrick(trick) } label: {
+                        VStack(spacing: 2) {
+                            Text(trick.title).font(.system(size: 13, weight: .medium))
+                            if !learned {
+                                Label("\(trick.requiredStreak)-day streak", systemImage: "lock")
+                                    .font(.system(size: 10)).foregroundStyle(Theme.faint)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(Theme.field, in: RoundedRectangle(cornerRadius: 9))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!learned)
+                    .opacity(learned ? 1 : 0.55)
+                    .accessibilityLabel(learned ? trick.title : "\(trick.title), locked until a \(trick.requiredStreak)-day streak")
+                }
+            }
         }
     }
 }

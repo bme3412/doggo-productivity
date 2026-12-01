@@ -204,7 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let stackHeight = graphic.height + 2 * verticalInset + dock
         let size: NSSize
         if expanded && state.overlay == .menu {
-            size = NSSize(width: compactWidth, height: stackHeight + 176)
+            size = NSSize(width: compactWidth, height: stackHeight + 212)
         } else if expanded {
             size = NSSize(width: expandedSize.width, height: expandedSize.height + dock)
         } else {
@@ -275,6 +275,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             playItem.representedObject = playKind.rawValue
             demoMenu.addItem(playItem)
         }
+        demoMenu.addItem(.separator())
+        let tricksItem = NSMenuItem(title: "Tricks", action: nil, keyEquivalent: "")
+        let tricksMenu = NSMenu(title: "Tricks")
+        for trick in DogTrick.allCases {
+            let trickItem = item(trick.title, #selector(demoTrick(_:)))
+            trickItem.representedObject = trick.rawValue
+            tricksMenu.addItem(trickItem)
+        }
+        tricksItem.submenu = tricksMenu
+        demoMenu.addItem(tricksItem)
         demoItem.submenu = demoMenu
         menu.addItem(demoItem)
 
@@ -345,6 +355,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         revealCompanion()
         let kind = (sender.representedObject as? String).flatMap(PairPlayKind.init(rawValue:))
         state.triggerPairPlay(kind, force: true)
+    }
+
+    @objc private func demoTrick(_ sender: NSMenuItem) {
+        revealCompanion()
+        if let trick = (sender.representedObject as? String).flatMap(DogTrick.init(rawValue:)) {
+            state.performTrick(trick, preview: true)
+        }
     }
 
     @objc private func toggleVisible() {

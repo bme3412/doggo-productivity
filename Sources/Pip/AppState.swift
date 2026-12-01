@@ -6,6 +6,7 @@ enum Mood: Hashable {
     case stretch, excited, drowsy, happy, mopey, alert, coverEyes, walking, petting, wag
     case highFive, celebrate
     case cuddle, playBow, dance, zoomies
+    case spin, beg, rollOver, playDead
 }
 
 enum NudgeAction: Equatable {
@@ -15,6 +16,7 @@ enum NudgeAction: Equatable {
     case openWarden
     case openWebsites
     case openAccessories
+    case openTricks
     case coachBreak
     case openLibrary
     case openSettings
@@ -54,7 +56,7 @@ struct Nudge: Equatable, Identifiable {
     static func == (a: Nudge, b: Nudge) -> Bool { a.id == b.id }
 }
 
-enum PanelPage: Equatable { case warden, weeklyReport, accessories, coach, nextStep }
+enum PanelPage: Equatable { case warden, weeklyReport, accessories, coach, nextStep, tricks }
 
 enum Overlay: Equatable {
     case none
@@ -244,6 +246,8 @@ final class AppState: ObservableObject {
             openWebsitesWindow?()
         case .openAccessories:
             overlay = .panel(.accessories)
+        case .openTricks:
+            overlay = .panel(.tricks)
         case .coachBreak:
             takeCoachBreak()
         case .openLibrary:
@@ -595,11 +599,15 @@ final class AppState: ObservableObject {
         let previousBest = bestFocusStreak
         bestFocusStreak = focusStreak
         Prefs.bestFocusStreak = focusStreak
-        if let reward = Accessory.allCases.last(where: { $0.requiredDays > previousBest && $0.requiredDays <= focusStreak }),
-           overlay == .none, tracker.walk == nil {
+        guard overlay == .none, tracker.walk == nil else { return }
+        if let reward = Accessory.allCases.last(where: { $0.requiredDays > previousBest && $0.requiredDays <= focusStreak }) {
             showReminder(mood: .excited, action: "does a happy dance",
                          text: "\(reward.requiredDays) focus days in a row. You earned the \(reward.title.lowercased()).",
                          primary: ("Accessories", .openAccessories))
+        } else if let trick = DogTrick.learned(from: previousBest, to: focusStreak).last {
+            showReminder(mood: trick.mood, action: "shows off a new trick",
+                         text: "\(trick.requiredStreak) focus days in a row. I learned to \(trick.title.lowercased())!",
+                         primary: ("Tricks", .openTricks))
         }
     }
 
@@ -808,9 +816,34 @@ final class AppState: ObservableObject {
         handleStreak(StreakEvent(kind: kind, host: host, minutes: minutes))
     }
 
+    // MARK: - Tricks
+
+    var unlockedTricks: [DogTrick] { DogTrick.unlocked(bestStreak: bestFocusStreak) }
+
+    /// Perform a learned trick. The buddy dog copies it a moment later.
+    /// `preview` lets the Try a mood menu show a trick before it's learned.
+    func performTrick(_ trick: DogTrick, preview: Bool = false) {
+        guard preview || unlockedTricks.contains(trick) else { return }
+        barkTask?.cancel()
+        bubbleTask?.cancel()
+        overlay = .none
+        react(trick.mood, for: trick.duration)
+    }
+
     /// Trigger a spontaneous or requested interplay animation (play, cuddle, 2-leg dance, zoomies).
     func triggerPairPlay(_ requested: PairPlayKind? = nil, force: Bool = false) {
         let hasPair = appearance.visibleDogs.count > 1
+        // A single dog sometimes plays on its own with a trick it knows instead of zoomies.
+        if !hasPair, requested == nil, (force || canStartRandomPairPlay), Bool.random(),
+           let trick = unlockedTricks.filter(\.isSoloPlay).randomElement() {
+            if force {
+                barkTask?.cancel()
+                bubbleTask?.cancel()
+                overlay = .none
+            }
+            react(trick.mood, for: trick.duration)
+            return
+        }
         let available = PairPlayKind.allCases.filter { !$0.requiresPair || hasPair }
         guard !available.isEmpty else { return }
 
