@@ -46,6 +46,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var websitesWindow: NSWindow?
     private var cancellables = Set<AnyCancellable>()
     private var collapseWork: DispatchWorkItem?
+    private var fetch: FetchController?
+    /// The dogs' drawing area on screen as last placed, for throwing the ball from the right spot.
+    private var dogGraphicFrame: NSRect?
 
     private let compactSize = NSSize(width: 230, height: 124)
     private let expandedSize = NSSize(width: 450, height: 740)
@@ -80,6 +83,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         place(expanded: false)
         panel.orderFrontRegardless()
+        let fetch = FetchController(state: state) { [weak self] in self?.fetchGeometry() }
+        self.fetch = fetch
+        state.startFetch = { [weak fetch] in fetch?.throwFromDog() }
 
         // Resize once AppState has committed the new overlay.
         state.$overlay
@@ -168,6 +174,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func overlayChanged(_ overlay: Overlay) {
         collapseWork?.cancel()
+        // A bubble or menu ends a game of fetch in progress.
+        if overlay != .none, fetch?.isPlaying == true { fetch?.cancel() }
         if overlay == .none {
             // Let the closing animation finish before shrinking the window.
             let work = DispatchWorkItem { [weak self] in self?.place(expanded: false) }
@@ -198,6 +206,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return (origin, visibleFrame, graphic)
     }
 
+    private func fetchGeometry() -> FetchController.Geometry? {
+        guard let rect = dogGraphicFrame, let home = homePlacement() else { return nil }
+        // The guide's mouth sits about halfway across its 210-point drawing, near the top third.
+        let mouth = FetchController.mouthOffset
+        let mouthX = rect.minX + (state.roamer.facingRight ? mouth.right : mouth.left)
+        return FetchController.Geometry(mouth: NSPoint(x: mouthX, y: rect.minY + 62), groundY: rect.minY + 4,
+                                        minX: home.visibleFrame.minX, maxX: home.visibleFrame.maxX)
+    }
+
     private func roamBounds() -> DogRoamer.Bounds? {
         guard let home = homePlacement() else { return nil }
         let insetFrame = home.visibleFrame.insetBy(dx: CompanionView.horizontalInset, dy: 0)
@@ -218,10 +235,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Keep the switches under the dogs, above the bottom of the screen.
         let graphicY = min(max(origin.y, insetFrame.minY + dock),
                            max(insetFrame.maxY - graphic.height, insetFrame.minY + dock))
-        let dog = NSRect(x: min(max(origin.x, insetFrame.minX), insetFrame.maxX - graphic.width),
-                         y: graphicY,
-                         width: graphic.width, height: graphic.height)
-            .insetBy(dx: -horizontalInset, dy: -verticalInset)
+        let graphicFrame = NSRect(x: min(max(origin.x, insetFrame.minX), insetFrame.maxX - graphic.width),
+                                  y: graphicY, width: graphic.width, height: graphic.height)
+        dogGraphicFrame = graphicFrame
+        let dog = graphicFrame.insetBy(dx: -horizontalInset, dy: -verticalInset)
 
         // Grow the panel around the dog, using the other side when space runs out.
         let stackWidth = max(graphic.width, DailyTodoDock.width(for: state.dock))
@@ -313,6 +330,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         demoMenu.addItem(.separator())
         demoMenu.addItem(item("Stroll", #selector(demoStroll)))
         demoMenu.addItem(item("Greet", #selector(demoGreet)))
+        demoMenu.addItem(item("Fetch", #selector(demoFetch)))
         demoItem.submenu = demoMenu
         menu.addItem(demoItem)
 
@@ -383,6 +401,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         revealCompanion()
         let kind = (sender.representedObject as? String).flatMap(PairPlayKind.init(rawValue:))
         state.triggerPairPlay(kind, force: true)
+    }
+
+    @objc private func demoFetch() {
+        revealCompanion()
+        state.playFetch()
     }
 
     @objc private func demoStroll() {

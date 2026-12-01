@@ -10,6 +10,7 @@ final class DogRoamer: ObservableObject {
         case stroll
         case walkPace
         case greet(mouseX: CGFloat)
+        /// `targetX` is where the dog's left edge should end up so its mouth reaches the ball.
         case fetch(targetX: CGFloat)
 
         /// Trot speed in points per second.
@@ -77,7 +78,7 @@ final class DogRoamer: ObservableObject {
         case .greet(let mouseX):
             raw = min(max(mouseX - bounds.dogWidth / 2, home - greetRadius), home + greetRadius)
         case .fetch(let targetX):
-            raw = targetX - bounds.dogWidth / 2
+            raw = targetX
         }
         return min(max(raw, bounds.minX), max(bounds.minX, bounds.maxX))
     }

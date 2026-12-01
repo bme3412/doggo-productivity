@@ -45,6 +45,7 @@ enum DoggoSelfTestRunner {
         testGoalTimeWindows()
         testDogTricks()
         testDogRoamingTargets()
+        testFetchThrows()
 
         print("DoggoSelfTest: \(passed) passed, \(failed) failed")
         if failed > 0 { exit(1) }
@@ -419,6 +420,25 @@ enum DoggoSelfTestRunner {
                "A greeting stays within reach of home")
         expect(DogRoamer.target(for: .fetch(targetX: 5000), bounds: bounds, random: 0) == bounds.maxX,
                "Fetching never leaves the screen")
+    }
+
+    private static func testFetchThrows() {
+        let left = FetchThrow.fromDog(x: 1300, height: 60, minX: 0, maxX: 1440, random: 0.5)
+        expect(left.direction == -1, "The dog throws toward the roomier side")
+        expect(left.distance == 300, "A mid-strength throw goes 300 points")
+        expect(left.position(at: 0).x == 1300 && left.position(at: 0).height == 60, "The ball leaves the dog's mouth")
+        expect(left.position(at: FetchThrow.flightTime / 2).height > 60, "The ball arcs upward")
+        let rest = left.position(at: left.duration + 1)
+        expect(rest.height == 0 && abs(rest.x - left.restX) < 0.001, "The ball comes to rest where expected")
+        expect(abs(left.position(at: FetchThrow.flightTime).x - left.landingX) < 0.001, "The arc ends at the landing spot")
+
+        let cramped = FetchThrow.fromDog(x: 300, height: 0, minX: 0, maxX: 500, random: 1)
+        expect(cramped.direction == -1 && cramped.restX >= 24 - 0.001, "A throw is shortened to stay on screen")
+
+        let flick = FetchThrow.fromRelease(x: 700, height: 30, velocityX: 900, minX: 0, maxX: 1440)
+        expect(flick.direction == 1 && flick.distance == 360, "A flick throws the way it was moving, scaled by speed")
+        let lob = FetchThrow.fromRelease(x: 700, height: 30, velocityX: 5, minX: 0, maxX: 1440)
+        expect(lob.distance == 120, "A gentle release still tosses the ball a short way")
     }
 
     private static func testDogTricks() {

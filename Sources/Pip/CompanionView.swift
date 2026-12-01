@@ -187,7 +187,8 @@ struct CompanionView: View {
                        bandana: bandana, hasTag: state.accessory == .brassTag, petting: interactive,
                        artwork: dog.artwork, scale: scale, motion: motion,
                        pairPose: pairPose, syncedNow: syncedNow, isPaused: state.animationsPaused,
-                       facingRight: roamer.isRoaming && roamer.facingRight)
+                       facingRight: roamer.isRoaming && roamer.facingRight,
+                       carryingBall: isGuide && state.carryingBall)
     }
 
     private var companionMood: Mood {
@@ -565,6 +566,9 @@ struct MenuView: View {
             }
             HStack(spacing: 6) {
                 compactOption("Tricks", systemImage: "star") { state.perform(.openTricks) }
+                if state.roamEnabled {
+                    compactOption("Fetch", systemImage: "tennisball") { state.playFetch() }
+                }
             }
         }
         .padding(.vertical, 4)

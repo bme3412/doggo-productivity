@@ -135,6 +135,10 @@ final class AppState: ObservableObject {
     let appearance: DogAppearance
     let dailyTodos: DailyTodos
     let roamer = DogRoamer()
+    /// The guide dog is carrying the fetch ball home.
+    @Published var carryingBall = false
+    /// Set by the app delegate, which owns the ball window.
+    var startFetch: (() -> Void)?
     /// Set by the dog view while the pointer rests on a dog, so roaming waits for the petting to end.
     var isPetting = false {
         didSet { if isPetting != oldValue, !isPetting { updateMood() } }
@@ -866,6 +870,28 @@ final class AppState: ObservableObject {
             nextStrollAt = sample.date.addingTimeInterval(.random(in: 240...540))
             roamer.start(.stroll)
         }
+    }
+
+    // MARK: - Fetch
+
+    func playFetch() {
+        barkTask?.cancel()
+        bubbleTask?.cancel()
+        overlay = .none
+        startFetch?()
+    }
+
+    /// The ball is in the air: the dog watches it, then gives chase once it lands.
+    func fetchThrown() {
+        barkTask?.cancel()
+        bubbleTask?.cancel()
+        overlay = .none
+        // Any stroll in progress pauses for the reaction, then the chase takes over from where the dog is.
+        react(.alert, for: FetchThrow.flightTime)
+    }
+
+    func fetchReturned() {
+        react(.celebrate, for: 2.5)
     }
 
     /// Try a mood: start a stroll or greeting right away.

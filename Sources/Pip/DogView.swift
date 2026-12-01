@@ -135,6 +135,8 @@ struct DogView: View {
     var isPaused = false
     /// Faces right while roaming toward the right edge of the screen.
     var facingRight = false
+    /// Holds the fetch ball in its mouth.
+    var carryingBall = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var moodStarts: [Mood: Date] = [:]
 
@@ -205,6 +207,7 @@ struct DogView: View {
         let scratching = !reduceMotion && (petting?.scratchStarted.map { now.timeIntervalSince($0) >= 1.3 } ?? false)
         let transition = reduceMotion ? nil : Animation.easeInOut(duration: frame.mood == .zoomies ? 0.16 : 0.30)
         return DogCanvas(frame: frame, now: now, moodStarts: moodStarts, bandana: bandana, hasTag: hasTag,
+                         carryingBall: carryingBall,
                          artwork: artwork, moods: MoodWeights(values: [frame.mood: 1]),
                          petTilt: tilt, scratchStrength: scratching ? 1 : 0)
             .animation(transition, value: frame.mood)
@@ -245,6 +248,7 @@ private struct DogCanvas: View, Animatable {
     let moodStarts: [Mood: Date]
     let bandana: Color
     let hasTag: Bool
+    let carryingBall: Bool
     let artwork: DogArtwork
     var moods: MoodWeights
     var petTilt: Double
@@ -305,6 +309,7 @@ private struct DogCanvas: View, Animatable {
     private func painter(for mood: Mood, pose: DogPose? = nil) -> DogPainter {
         let elapsed = mood == frame.mood ? frame.elapsed : (moodStarts[mood].map { now.timeIntervalSince($0) } ?? 1.2)
         return DogPainter(t: frame.time, since: elapsed, mood: mood, bandana: bandana, hasTag: hasTag,
+                          carryingBall: carryingBall,
                           petTilt: petTilt, scratchStrength: scratchStrength, artwork: artwork, pose: pose)
     }
 }
@@ -416,6 +421,7 @@ private struct DogPainter {
     let mood: Mood
     let bandana: Color
     let hasTag: Bool
+    let carryingBall: Bool
     let petTilt: Double
     let scratchStrength: Double
     let artwork: DogArtwork
@@ -995,6 +1001,7 @@ private struct DogPainter {
                 }
             }
 
+            if carryingBall { drawCarriedBall(h, cx: 50, cy: 45, r: 6.5) }
             if mood == .petting {
                 stroke(h, path { $0.move(to: CGPoint(x: 60, y: 27)); $0.addQuadCurve(to: CGPoint(x: 69, y: 27), control: CGPoint(x: 64, y: 22)) }, ink, 2)
                 fill(h, ellipse(65, 36, 4.5, 2.6), blush)
@@ -1063,6 +1070,7 @@ private struct DogPainter {
                 fill(jaw, ellipse(42, 49, 12, 7), snout)
                 drawNose(jaw, cx: 33, cy: 46, rx: 3.7, ry: 2.8)
             }
+            if carryingBall { drawCarriedBall(head, cx: 40, cy: 54, r: 6) }
             fill(head, ellipse(50, 41, 2.9, 2.9), ink)
             with(head, pivot: CGPoint(x: 61, y: 32), rotate: -10 + 24 * wave(0.56)) { ear in
                 if look == nil {
@@ -1399,6 +1407,14 @@ private struct DogPainter {
             fill(l, ellipse(-22, 87, 7, 7), ballColor)
             stroke(l, path { $0.move(to: CGPoint(x: -27, y: 85)); $0.addQuadCurve(to: CGPoint(x: -17, y: 85), control: CGPoint(x: -22, y: 89)) }, .white, 1.3)
         }
+    }
+
+    func drawCarriedBall(_ c: GraphicsContext, cx: Double, cy: Double, r: Double) {
+        fill(c, ellipse(cx, cy, r, r), ballColor)
+        stroke(c, path {
+            $0.move(to: CGPoint(x: cx - r * 0.7, y: cy - r * 0.3))
+            $0.addQuadCurve(to: CGPoint(x: cx + r * 0.7, y: cy - r * 0.3), control: CGPoint(x: cx, y: cy + r * 0.3))
+        }, .white, 1.2)
     }
 
     func drawWoof(_ c: GraphicsContext) {
