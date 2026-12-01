@@ -7,6 +7,7 @@ enum Mood: Hashable {
     case highFive, celebrate
     case cuddle, playBow, dance, zoomies
     case spin, beg, rollOver, playDead
+    case lieQuiet, groove
 }
 
 enum NudgeAction: Equatable {
@@ -93,6 +94,15 @@ final class AppState: ObservableObject {
             if !roamEnabled { roamer.returnHome() }
         }
     }
+    @Published var seasonalOutfits: Bool = Prefs.seasonalOutfits {
+        didSet { Prefs.seasonalOutfits = seasonalOutfits }
+    }
+    @Published var dogSounds: Bool = Prefs.dogSounds {
+        didSet {
+            Prefs.dogSounds = dogSounds
+            if dogSounds { sounds.play(.yip) }
+        }
+    }
     @Published var coachReminders: Bool = Prefs.coachReminders {
         didSet { Prefs.coachReminders = coachReminders }
     }
@@ -135,6 +145,8 @@ final class AppState: ObservableObject {
     let appearance: DogAppearance
     let dailyTodos: DailyTodos
     let roamer = DogRoamer()
+    let signals = ContextSignals()
+    private let sounds = DogSounds()
     /// The guide dog is carrying the fetch ball home.
     @Published var carryingBall = false
     /// Set by the app delegate, which owns the ball window.
@@ -194,6 +206,7 @@ final class AppState: ObservableObject {
         dailyTodos.onCompleted = { [weak self] item in self?.completeSource(of: item) }
         roamer.canMove = { [weak self] forced in self?.canRoam(forced: forced) ?? false }
         roamer.onMovingChanged = { [weak self] in self?.updateMood() }
+        signals.onChange = { [weak self] change in self?.contextChanged(change) }
         phone.refresh()
         refreshFocusHistory(at: Date())
         if accessory.requiredDays > bestFocusStreak { accessory = .classic }
@@ -206,10 +219,13 @@ final class AppState: ObservableObject {
         let new: Mood
         if case .bubble(let nudge) = overlay { new = nudge.mood }
         else if reaction == .celebrate { new = .celebrate }
+        else if signals.isOnCall && tracker.walk == nil { new = .lieQuiet }
         else if tracker.walk != nil || roamer.isMoving { new = .walking }
         else if let reaction { new = reaction }
         else if overlay != .none { new = .awake }
         else if isDoomscrolling { new = .coverEyes }
+        else if signals.battery?.isLow == true { new = .drowsy }
+        else if signals.isMusicPlaying { new = .groove }
         else if isLate { new = .drowsy }
         else {
             switch temperament {
@@ -416,6 +432,7 @@ final class AppState: ObservableObject {
     }
 
     private func react(_ mood: Mood, for seconds: Double, then next: Mood? = nil) {
+        if mood == .celebrate { playSound(.yip) }
         cancelPairPlay()
         reactionTask?.cancel()
         reaction = mood
@@ -434,6 +451,8 @@ final class AppState: ObservableObject {
     private func handleActivity(_ sample: ActivitySample) {
         let evening = FocusCalendar.evening(for: sample.date)
         isLate = evening != nil
+        signals.poll(frontmostBundleID: sample.bundleID,
+                     inMeeting: calendarAssistant && calendarSync.currentEvent(at: sample.date) != nil)
         updateRoaming(sample)
         isDoomscrolling = sample.isDistracting && tracker.streakSeconds >= Double(Prefs.sighMinutes) * 60
         if sample.closedDistraction {
@@ -456,7 +475,8 @@ final class AppState: ObservableObject {
         refreshFocusHistory(at: sample.date)
         updateMood()
         if tracker.deskSeconds < lastCoachReminder { lastCoachReminder = 0 }
-        guard sample.isActive, overlay == .none else { return }
+        // Stay out of the way on a call: no bubbles, reminders, or nudges until it ends.
+        guard sample.isActive, overlay == .none, !signals.isOnCall else { return }
         if tracker.walk != nil {
             // Walks stay quiet except for a meeting that is about to start.
             if calendarAssistant { _ = checkMeetingDuringWalk(at: sample.date) }
@@ -780,6 +800,7 @@ final class AppState: ObservableObject {
     // MARK: - Warden
 
     private func handleStreak(_ e: StreakEvent) {
+        if signals.isOnCall { return }
         // Don't interrupt someone mid-paste.
         if case .panel = overlay { return }
         if case .bubble(let nudge) = overlay,
@@ -804,6 +825,7 @@ final class AppState: ObservableObject {
                                     primary: ("Close tab and go", .closeTab(e.host)),
                                     secondary: ("5 more min (logged)", .snooze(5))))
         case .bark:
+            playSound(.woof)
             barkTask?.cancel()
             overlay = .bubble(Nudge(mood: .bark, action: "barks",
                                     text: "\(e.minutes) minutes on \(e.host). Woof. I’m closing this tab in 60 seconds.",
@@ -848,6 +870,7 @@ final class AppState: ObservableObject {
             && pairPlay == nil
             && reaction == nil
             && !isPetting
+            && !signals.isOnCall
             && !animationsPaused
             && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
@@ -870,6 +893,41 @@ final class AppState: ObservableObject {
             nextStrollAt = sample.date.addingTimeInterval(.random(in: 240...540))
             roamer.start(.stroll)
         }
+    }
+
+    /// The current seasonal hat, if outfits are on.
+    var headwear: SeasonalOutfit? {
+        seasonalOutfits ? SeasonalOutfit.current(on: Date()) : nil
+    }
+
+    func playSound(_ sound: DogSounds.Sound) {
+        guard dogSounds, !signals.isOnCall, !animationsPaused else { return }
+        sounds.play(sound)
+    }
+
+    // MARK: - Context reactions
+
+    private func contextChanged(_ change: ContextSignals.Change) {
+        switch change {
+        case .callStarted:
+            // Settle down quietly; a bubble left open would distract on camera.
+            if case .bubble = overlay { overlay = .none }
+            cancelPairPlay()
+        case .callEnded:
+            break
+        case .musicStarted:
+            if overlay == .none, reaction == nil, !signals.isOnCall, tracker.walk == nil { react(.dance, for: 6) }
+        case .musicStopped:
+            break
+        case .batteryLow(let percent):
+            if overlay == .none, !signals.isOnCall {
+                showReminder(mood: .drowsy, action: "yawns",
+                             text: "Battery’s at \(percent)%. I’m getting sleepy too — plug in?")
+            }
+        case .chargerConnected:
+            if overlay == .none, reaction == nil, !signals.isOnCall { react(.wag, for: 3) }
+        }
+        updateMood()
     }
 
     // MARK: - Fetch
@@ -984,6 +1042,7 @@ final class AppState: ObservableObject {
             && pairPlay == nil
             && !isLate
             && !isDoomscrolling
+            && !signals.isOnCall
             && temperament != .mopey
     }
 
@@ -1042,6 +1101,7 @@ final class AppState: ObservableObject {
     @discardableResult
     private func handleDistractionThreshold(_ event: DistractionThresholdEvent) -> Bool {
         guard event.isDemo || tracker.walk == nil else { return false }
+        guard event.isDemo || !signals.isOnCall else { return false }
         if !event.isDemo {
             guard overlay == .none, redirectTask == nil else { return false }
         }

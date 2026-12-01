@@ -137,6 +137,7 @@ struct DogView: View {
     var facingRight = false
     /// Holds the fetch ball in its mouth.
     var carryingBall = false
+    var headwear: SeasonalOutfit? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var moodStarts: [Mood: Date] = [:]
 
@@ -187,7 +188,7 @@ struct DogView: View {
                                             elapsed: pairPose.elapsed, facingRight: pairPose.facingRight)
                 renderCanvas(frame: frame, now: syncedNow)
             } else {
-                let isIdleSleep = petting == nil && [.nap, .drowsy, .mopey].contains(mood)
+                let isIdleSleep = petting == nil && [.nap, .drowsy, .mopey, .lieQuiet].contains(mood)
                 let interval = isIdleSleep ? 1.0 / 10.0 : 1.0 / 30.0
                 TimelineView(.animation(minimumInterval: interval, paused: reduceMotion || isPaused)) { timeline in
                     let now = timeline.date
@@ -207,7 +208,7 @@ struct DogView: View {
         let scratching = !reduceMotion && (petting?.scratchStarted.map { now.timeIntervalSince($0) >= 1.3 } ?? false)
         let transition = reduceMotion ? nil : Animation.easeInOut(duration: frame.mood == .zoomies ? 0.16 : 0.30)
         return DogCanvas(frame: frame, now: now, moodStarts: moodStarts, bandana: bandana, hasTag: hasTag,
-                         carryingBall: carryingBall,
+                         carryingBall: carryingBall, headwear: headwear,
                          artwork: artwork, moods: MoodWeights(values: [frame.mood: 1]),
                          petTilt: tilt, scratchStrength: scratching ? 1 : 0)
             .animation(transition, value: frame.mood)
@@ -249,6 +250,7 @@ private struct DogCanvas: View, Animatable {
     let bandana: Color
     let hasTag: Bool
     let carryingBall: Bool
+    let headwear: SeasonalOutfit?
     let artwork: DogArtwork
     var moods: MoodWeights
     var petTilt: Double
@@ -309,7 +311,7 @@ private struct DogCanvas: View, Animatable {
     private func painter(for mood: Mood, pose: DogPose? = nil) -> DogPainter {
         let elapsed = mood == frame.mood ? frame.elapsed : (moodStarts[mood].map { now.timeIntervalSince($0) } ?? 1.2)
         return DogPainter(t: frame.time, since: elapsed, mood: mood, bandana: bandana, hasTag: hasTag,
-                          carryingBall: carryingBall,
+                          carryingBall: carryingBall, headwear: headwear,
                           petTilt: petTilt, scratchStrength: scratchStrength, artwork: artwork, pose: pose)
     }
 }
@@ -360,7 +362,7 @@ private struct DogPose {
 
     init(mood: Mood) {
         switch mood {
-        case .nap, .sigh, .drowsy, .mopey, .stretch, .cuddle, .rollOver, .playDead: self = .lying
+        case .nap, .sigh, .drowsy, .mopey, .stretch, .cuddle, .rollOver, .playDead, .lieQuiet: self = .lying
         case .walking, .zoomies: self = .trotting
         case .playBow: self = .playBowing
         case .dance: self = .dancing
@@ -422,6 +424,7 @@ private struct DogPainter {
     let bandana: Color
     let hasTag: Bool
     let carryingBall: Bool
+    let headwear: SeasonalOutfit?
     let petTilt: Double
     let scratchStrength: Double
     let artwork: DogArtwork
@@ -628,7 +631,8 @@ private struct DogPainter {
 
     private var napping: Bool { mood == .nap || mood == .drowsy }
     private var playful: Bool {
-        [.excited, .happy, .petting, .wag, .highFive, .celebrate, .playBow, .dance, .zoomies, .spin, .beg, .rollOver]
+        [.excited, .happy, .petting, .wag, .highFive, .celebrate, .playBow, .dance, .zoomies, .spin, .beg, .rollOver,
+         .groove]
             .contains(mood)
     }
     private var stretch: Double {
@@ -637,7 +641,7 @@ private struct DogPainter {
 
     var movement: DogMovement {
         switch mood {
-        case .nap, .sigh, .drowsy, .mopey, .stretch, .cuddle, .rollOver, .playDead:
+        case .nap, .sigh, .drowsy, .mopey, .stretch, .cuddle, .rollOver, .playDead, .lieQuiet:
             let thump: Double
             if mood == .rollOver {
                 thump = -20 + 40 * wave(0.3)
@@ -655,7 +659,7 @@ private struct DogPainter {
                                    headAngle: -7 + 5 * wave(3.2),
                                    headLift: 2 * wave(3.2))
             }
-            if mood == .playDead || mood == .rollOver { return DogMovement(tail: tail) }
+            if mood == .playDead || mood == .rollOver || mood == .lieQuiet { return DogMovement(tail: tail) }
             if mood == .stretch { return DogMovement(tail: tail, headAngle: -12 * stretch, headLift: -7 * stretch) }
             if mood == .mopey { return DogMovement(tail: tail, headAngle: 7, headLift: 5) }
             if napping { return DogMovement(tail: tail) }
@@ -692,7 +696,9 @@ private struct DogPainter {
                                         angle: wag)
             let jumping = mood == .excited || mood == .celebrate
             let begging = mood == .beg
-            let bounce = jumping ? 9 * wave(0.51) : (mood == .happy ? 4 * wave(1.1) : (begging ? 3 * wave(0.6) : 0))
+            let grooving = mood == .groove
+            let bounce = jumping ? 9 * wave(0.51)
+                : (mood == .happy ? 4 * wave(1.1) : (begging ? 3 * wave(0.6) : (grooving ? 2.5 * wave(0.5) : 0)))
             let lean = mood == .petting ? 1 - pow(1 - min(1, max(0, since / 0.4)), 3) : 0
             let bow = fetch ? kf(phase(3), [(0, 0), (0.55, 0), (0.68, 1), (0.8, 1), (1, 0)]) : 0
             let tilt = kf(phase(2.4), [(0, 0), (0.3, -10), (0.6, 5), (1, 0)]) * (bark ? 0.3 : 1)
@@ -700,7 +706,7 @@ private struct DogPainter {
             let raise = kf(min(1, max(0, since / 0.35)), [(0, 0), (1, 1)])
             let pawLift = mood == .highFive ? raise : (begging ? 0.55 * raise : 0)
             return DogMovement(tail: tail, lean: lean, bounce: bounce, bow: bow,
-                               headAngle: mood == .petting ? petTilt : (begging ? -8 : tilt),
+                               headAngle: mood == .petting ? petTilt : (begging ? -8 : (grooving ? -7 + 14 * wave(1.0) : tilt)),
                                headLift: pop + (mood == .alert ? -6 : 0) + (begging ? -3 : 0), pawLift: pawLift)
         }
     }
@@ -724,7 +730,7 @@ private struct DogPainter {
                     drawTail($0, from: tail.base, to: tail.tip, control: tail.control)
                 }
                 switch mood {
-                case .nap, .sigh, .drowsy, .mopey, .stretch, .cuddle, .rollOver, .playDead:
+                case .nap, .sigh, .drowsy, .mopey, .stretch, .cuddle, .rollOver, .playDead, .lieQuiet:
                     drawLying(body, movement: movement)
                 case .walking: drawTrotting(body, movement: movement)
                 case .zoomies: drawZoomies(body, movement: movement)
@@ -791,7 +797,7 @@ private struct DogPainter {
         if mood == .stretch {
             sx = 1 + 0.12 * stretch
             sy = 1 - 0.15 * stretch
-        } else if napping || mood == .mopey || mood == .cuddle {
+        } else if napping || mood == .mopey || mood == .cuddle || mood == .lieQuiet {
             sy = 1 + 0.05 * wave(3.6)
         } else {
             let p = phase(2.8)
@@ -863,6 +869,7 @@ private struct DogPainter {
                 fill(e, ear, ears)
                 stroke(e, ear, rimColor, 0.9)
             }
+            drawHeadwear(h, center: CGPoint(x: 44, y: 66), radius: 18)
 
             if mood == .cuddle {
                 // Happy upturned snuggle eyes & extra warm blush
@@ -873,7 +880,7 @@ private struct DogPainter {
                 stroke(h, path { $0.move(to: CGPoint(x: 33, y: 61)); $0.addLine(to: CGPoint(x: 41, y: 66)) }, ink, 1.8)
                 stroke(h, path { $0.move(to: CGPoint(x: 33, y: 66)); $0.addLine(to: CGPoint(x: 41, y: 61)) }, ink, 1.8)
                 fill(h, ellipse(26, 82, 3, 5), tongue)
-            } else if napping || stretch > 0.2 {
+            } else if napping || stretch > 0.2 || mood == .lieQuiet {
                 stroke(h, path { $0.move(to: CGPoint(x: 33, y: 64)); $0.addQuadCurve(to: CGPoint(x: 41, y: 64), control: CGPoint(x: 37, y: 67)) }, ink, 2)
             } else {
                 let blink = kf(phase(3.8), [(0, 1), (0.92, 1), (0.95, 0.1), (1, 1)])
@@ -1026,6 +1033,7 @@ private struct DogPainter {
                 fill(e, ear, ears)
                 stroke(e, ear, rimColor, 0.9)
             }
+            drawHeadwear(h, center: CGPoint(x: 70, y: 30), radius: 18)
             if mood == .coverEyes {
                 stroke(h, path { $0.move(to: CGPoint(x: 78, y: 55)); $0.addQuadCurve(to: CGPoint(x: 65, y: 28), control: CGPoint(x: 70, y: 41)) }, shadowCoat, 10)
                 fill(h, ellipse(62, 27, 9, 7), lightCoat)
@@ -1081,6 +1089,7 @@ private struct DogPainter {
                     drawEar(ear, x: 61, y: 32, length: 21)
                 }
             }
+            drawHeadwear(head, center: CGPoint(x: 55, y: 43), radius: 16.5)
         }
     }
 
@@ -1155,6 +1164,7 @@ private struct DogPainter {
                 fill(e, ear, ears)
                 stroke(e, ear, rimColor, 0.9)
             }
+            drawHeadwear(h, center: CGPoint(x: 46, y: 61), radius: 17)
         }
     }
 
@@ -1258,6 +1268,7 @@ private struct DogPainter {
                 fill(e, ear, ears)
                 stroke(e, ear, rimColor, 0.9)
             }
+            drawHeadwear(h, center: CGPoint(x: 68, y: 24), radius: 17)
         }
     }
 
@@ -1357,6 +1368,7 @@ private struct DogPainter {
                     drawEar(ear, x: 60, y: 31, length: 21)
                 }
             }
+            drawHeadwear(head, center: CGPoint(x: 53, y: 41), radius: 16.5)
         }
     }
 
@@ -1406,6 +1418,52 @@ private struct DogPainter {
         with(c, pivot: CGPoint(x: -22, y: 94), scaleX: sx, scaleY: sy, dy: -height) { l in
             fill(l, ellipse(-22, 87, 7, 7), ballColor)
             stroke(l, path { $0.move(to: CGPoint(x: -27, y: 85)); $0.addQuadCurve(to: CGPoint(x: -17, y: 85), control: CGPoint(x: -22, y: 89)) }, .white, 1.3)
+        }
+    }
+
+    /// A seasonal hat perched on the back of the head (the dog faces left).
+    func drawHeadwear(_ c: GraphicsContext, center: CGPoint, radius r: Double) {
+        guard let headwear else { return }
+        let base = CGPoint(x: center.x + 0.25 * r, y: center.y - 0.72 * r)
+        with(c, pivot: base, rotate: 16) { hat in
+            let left = CGPoint(x: base.x - 0.68 * r, y: base.y)
+            let right = CGPoint(x: base.x + 0.68 * r, y: base.y)
+            switch headwear {
+            case .santaHat:
+                let tip = CGPoint(x: base.x + 0.95 * r, y: base.y - 0.95 * r)
+                fill(hat, path {
+                    $0.move(to: left)
+                    $0.addQuadCurve(to: tip, control: CGPoint(x: base.x - 0.2 * r, y: base.y - 1.25 * r))
+                    $0.addQuadCurve(to: right, control: CGPoint(x: base.x + 0.55 * r, y: base.y - 0.45 * r))
+                    $0.closeSubpath()
+                }, Color(hex: 0xD2423A))
+                let trimWidth = Double(right.x - left.x) + 4
+                fill(hat, rrect(Double(left.x) - 2, Double(base.y) - 3.5, trimWidth, 7, 3.5), Color(hex: 0xFAF6EF))
+                fill(hat, ellipse(tip.x + 1, tip.y + 1, 4, 4), Color(hex: 0xFAF6EF))
+            case .partyHat:
+                let tip = CGPoint(x: base.x + 0.1 * r, y: base.y - 1.35 * r)
+                let cone = path { $0.move(to: left); $0.addLine(to: tip); $0.addLine(to: right); $0.closeSubpath() }
+                fill(hat, cone, Color(hex: 0x5B8DEF))
+                var stripes = hat
+                stripes.clip(to: cone)
+                for i in 0..<3 {
+                    let y = base.y - Double(i) * 0.42 * r - 0.2 * r
+                    stroke(stripes, path { $0.move(to: CGPoint(x: left.x, y: y)); $0.addLine(to: CGPoint(x: right.x, y: y - 6)) },
+                           Color(hex: 0xF6C744), 3)
+                }
+                fill(hat, ellipse(tip.x, tip.y, 3.5, 3.5), Color(hex: 0xF07A9A))
+            case .witchHat:
+                let tip = CGPoint(x: base.x + 0.75 * r, y: base.y - 1.45 * r)
+                fill(hat, ellipse(base.x, base.y, 1.05 * r, 0.22 * r), Color(hex: 0x3B2F4A))
+                fill(hat, path {
+                    $0.move(to: CGPoint(x: left.x + 0.12 * r, y: base.y))
+                    $0.addQuadCurve(to: tip, control: CGPoint(x: base.x - 0.1 * r, y: base.y - 1.0 * r))
+                    $0.addQuadCurve(to: CGPoint(x: right.x - 0.12 * r, y: base.y),
+                                    control: CGPoint(x: base.x + 0.4 * r, y: base.y - 0.6 * r))
+                    $0.closeSubpath()
+                }, Color(hex: 0x4A3B5C))
+                fill(hat, rrect(left.x + 0.15 * r, base.y - 4.5, 1.06 * r, 3.5, 1), Color(hex: 0xE58A3A))
+            }
         }
     }
 

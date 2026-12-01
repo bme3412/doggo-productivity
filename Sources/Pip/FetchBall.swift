@@ -264,6 +264,7 @@ final class FetchController {
         flight = nil
         panel.orderOut(nil)
         state.carryingBall = true
+        state.playSound(.yip)
     }
 
     private func dropAtHome() {

@@ -196,6 +196,17 @@ struct SettingsView: View {
             }
             Text("The dogs stroll along the bottom of the screen now and then, pace beside you on focus walks, and come over to greet you when you’re back. They stay put while a menu or bubble is open, and when Reduce Motion is on.")
                 .font(.caption).foregroundStyle(.secondary)
+            Divider()
+            LabeledContent("Seasonal outfits") {
+                Toggle("Seasonal outfits", isOn: $state.seasonalOutfits)
+                    .toggleStyle(.switch).labelsHidden()
+            }
+            LabeledContent("Dog sounds") {
+                Toggle("Dog sounds", isOn: $state.dogSounds)
+                    .toggleStyle(.switch).labelsHidden()
+            }
+            Text("A Santa hat in December, a party hat on New Year’s Day, and a witch hat before Halloween. Sounds are soft yips and woofs for celebrations, fetch, and barks, and stay quiet during calls. While a call is on, the dogs lie down and hold every bubble and reminder.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 

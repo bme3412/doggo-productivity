@@ -41,6 +41,8 @@ enum Prefs {
             "level": Strictness.fetch.rawValue,
             "coachReminders": true,
             "roamEnabled": true,
+            "seasonalOutfits": true,
+            "dogSounds": false,
             "calendarAssistant": true,
             "sighMinutes": 15,
             "fetchMinutes": 20,
@@ -64,6 +66,16 @@ enum Prefs {
         get { Strictness(rawValue: d.integer(forKey: "level")) ?? .fetch }
         set { d.set(newValue.rawValue, forKey: "level") }
     }
+    static var seasonalOutfits: Bool {
+        get { d.bool(forKey: "seasonalOutfits") }
+        set { d.set(newValue, forKey: "seasonalOutfits") }
+    }
+
+    static var dogSounds: Bool {
+        get { d.bool(forKey: "dogSounds") }
+        set { d.set(newValue, forKey: "dogSounds") }
+    }
+
     static var roamEnabled: Bool {
         get { d.bool(forKey: "roamEnabled") }
         set { d.set(newValue, forKey: "roamEnabled") }

@@ -46,6 +46,8 @@ enum DoggoSelfTestRunner {
         testDogTricks()
         testDogRoamingTargets()
         testFetchThrows()
+        testContextSignals()
+        testSeasonalOutfitsAndSounds()
 
         print("DoggoSelfTest: \(passed) passed, \(failed) failed")
         if failed > 0 { exit(1) }
@@ -439,6 +441,55 @@ enum DoggoSelfTestRunner {
         expect(flick.direction == 1 && flick.distance == 360, "A flick throws the way it was moving, scaled by speed")
         let lob = FetchThrow.fromRelease(x: 700, height: 30, velocityX: 5, minX: 0, maxX: 1440)
         expect(lob.distance == 120, "A gentle release still tosses the ball a short way")
+    }
+
+    @MainActor
+    private static func testContextSignals() {
+        expect(MusicState.isPlaying(["Player State": "Playing"]) == true, "A playing track is detected")
+        expect(MusicState.isPlaying(["Player State": "Paused"]) == false, "A paused track isn't playing")
+        expect(MusicState.isPlaying(["Name": "Song"]) == nil && MusicState.isPlaying(nil) == nil,
+               "A notification without a player state is ignored")
+
+        expect(BatteryState.isLow(percent: 15, charging: false), "15% on battery is low")
+        expect(!BatteryState.isLow(percent: 16, charging: false), "16% on battery isn't low")
+        expect(!BatteryState.isLow(percent: 5, charging: true), "A charging battery isn't low")
+
+        expect(ContextSignals.isOnCall(cameraOn: true, microphoneOn: false, frontmostBundleID: nil, inMeeting: false),
+               "An active camera means a call")
+        expect(ContextSignals.isOnCall(cameraOn: false, microphoneOn: true, frontmostBundleID: "us.zoom.xos", inMeeting: false),
+               "The microphone in Zoom means a call")
+        expect(ContextSignals.isOnCall(cameraOn: false, microphoneOn: true, frontmostBundleID: "com.apple.Safari", inMeeting: true),
+               "The microphone during a calendar meeting means a call")
+        expect(!ContextSignals.isOnCall(cameraOn: false, microphoneOn: true, frontmostBundleID: "com.apple.Safari", inMeeting: false),
+               "The microphone alone in another app isn't a call")
+
+        // Reading the real hardware must not crash, with or without a battery or camera.
+        let signals = ContextSignals()
+        signals.poll(frontmostBundleID: nil, inMeeting: false)
+        _ = BatteryState.current()
+        expect(true, "Hardware signals can be read")
+    }
+
+    private static func testSeasonalOutfitsAndSounds() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func day(_ month: Int, _ day: Int) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: 12))!
+        }
+        expect(SeasonalOutfit.current(on: day(12, 1), calendar: calendar) == .santaHat, "Santa hat in December")
+        expect(SeasonalOutfit.current(on: day(1, 1), calendar: calendar) == .partyHat, "Party hat on New Year's Day")
+        expect(SeasonalOutfit.current(on: day(1, 2), calendar: calendar) == nil, "No hat on January 2")
+        expect(SeasonalOutfit.current(on: day(10, 30), calendar: calendar) == .witchHat, "Witch hat before Halloween")
+        expect(SeasonalOutfit.current(on: day(10, 24), calendar: calendar) == nil, "No witch hat in mid-October")
+        expect(SeasonalOutfit.current(on: day(6, 1), calendar: calendar) == nil, "No hat in June")
+
+        for sound in DogSounds.Sound.allCases {
+            let samples = DogSounds.samples(for: sound, sampleRate: 8_000)
+            let peak = samples.map { abs($0) }.max() ?? 0
+            expect(samples.count == Int(sound.duration * 8_000) && peak > 0.2 && peak <= 1,
+                   "Each dog sound is audible without clipping")
+            expect(abs(samples.first ?? 1) < 0.05 && abs(samples.last ?? 1) < 0.05, "Each dog sound fades in and out")
+        }
     }
 
     private static func testDogTricks() {

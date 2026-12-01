@@ -188,7 +188,7 @@ struct CompanionView: View {
                        artwork: dog.artwork, scale: scale, motion: motion,
                        pairPose: pairPose, syncedNow: syncedNow, isPaused: state.animationsPaused,
                        facingRight: roamer.isRoaming && roamer.facingRight,
-                       carryingBall: isGuide && state.carryingBall)
+                       carryingBall: isGuide && state.carryingBall, headwear: state.headwear)
     }
 
     private var companionMood: Mood {
@@ -196,7 +196,7 @@ struct CompanionView: View {
         switch state.mood {
         case .celebrate, .wag, .excited, .happy, .drowsy, .coverEyes, .stretch:
             return state.mood
-        case .spin, .beg, .rollOver, .playDead, .playBow, .dance:
+        case .spin, .beg, .rollOver, .playDead, .playBow, .dance, .lieQuiet, .groove:
             return state.mood
         case .highFive, .fetch:
             return .wag
