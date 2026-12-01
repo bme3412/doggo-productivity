@@ -14,7 +14,7 @@ final class DogSounds {
         }
     }
 
-    static let sampleRate = 44_100.0
+    nonisolated static let sampleRate = 44_100.0
     static let volume: Float = 0.22
 
     private let engine = AVAudioEngine()
