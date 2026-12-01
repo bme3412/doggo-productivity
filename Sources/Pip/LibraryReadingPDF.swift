@@ -7,6 +7,7 @@ enum LibraryReadingPDF {
     private static let keepWithNext = NSAttributedString.Key("DoggoKeepWithNext")
     private static let linkDestination = NSAttributedString.Key("DoggoPDFLinkDestination")
     private static let destinationAnchor = NSAttributedString.Key("DoggoPDFDestinationAnchor")
+    private static let codePanel = NSAttributedString.Key("DoggoPDFCodePanel")
 
     enum RenderError: LocalizedError {
         case layout
@@ -14,8 +15,10 @@ enum LibraryReadingPDF {
         var errorDescription: String? { "Doggo couldn’t lay out a Library PDF." }
     }
 
-    static func render(_ record: TranscriptRecord, rawText: String, highlights: [String]) throws -> Data {
+    static func render(_ record: TranscriptRecord, rawText: String, highlights: [String],
+                       edition: LibraryReadingEdition? = nil) throws -> Data {
         let document = NSMutableAttributedString(string: "")
+        let margins = CGRect(x: 22, y: 39, width: 316, height: 584)
         let ink = NSColor(srgbRed: 0.13, green: 0.17, blue: 0.16, alpha: 1)
         let accent = NSColor(srgbRed: 0.17, green: 0.36, blue: 0.31, alpha: 1)
         let muted = NSColor(srgbRed: 0.34, green: 0.39, blue: 0.38, alpha: 1)
@@ -33,7 +36,20 @@ enum LibraryReadingPDF {
         let visibleTimes = Set(transcript.blocks.compactMap { block in
             block.style == .timecode ? seconds(in: block.text) : nil
         })
+        // The nth chapter with a given title links to the nth visible heading that names it.
+        var editionHeadingCounts: [String: Int] = [:]
+        for case .heading(let text, let chapter?) in edition?.blocks ?? []
+        where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            editionHeadingCounts[chapter, default: 0] += 1
+        }
+        var chapterOccurrences: [String: Int] = [:]
         let chapterLinks = record.chapters.map { chapter -> String? in
+            if edition != nil {
+                let occurrence = chapterOccurrences[chapter.title, default: 0]
+                chapterOccurrences[chapter.title] = occurrence + 1
+                guard occurrence < editionHeadingCounts[chapter.title, default: 0] else { return nil }
+                return editionDestination(chapter.title, occurrence)
+            }
             guard let requested = seconds(in: chapter.start),
                   let caption = TranscriptParagraphs.captionStart(for: requested, in: times) else { return nil }
             if visibleTimes.contains(caption) { return chapterDestination(at: caption) }
@@ -59,6 +75,72 @@ enum LibraryReadingPDF {
 
         func appendProse(_ text: String) {
             for paragraph in readingParagraphs(text) { append(paragraph, body) }
+        }
+
+        func appendGraphic(_ graphic: LibraryReadingGraphic) -> Bool {
+            guard graphic.height < margins.height - 24, let paragraph = graphic.paragraph() else { return false }
+            document.append(paragraph)
+            return true
+        }
+
+        func appendEdition(_ edition: LibraryReadingEdition) {
+            let codeLabel = style("HelveticaNeue-Bold", 12, color: accent, before: 8, spacing: 4, keep: true)
+            let figureSource = style("HelveticaNeue", 12, color: muted, spacing: 7, keep: true)
+            let graphicWidth = margins.width - 1
+            var headingOccurrences: [String: Int] = [:]
+            for block in edition.blocks {
+                switch block {
+                case .paragraph(let text):
+                    append(text, body)
+                case .heading(let text, let chapter):
+                    var attributes = chapter == nil ? subheading : heading
+                    if let chapter, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        let occurrence = headingOccurrences[chapter, default: 0]
+                        headingOccurrences[chapter] = occurrence + 1
+                        let destination = editionDestination(chapter, occurrence)
+                        if chapterAnchors.remove(destination) != nil {
+                            attributes[destinationAnchor] = destination
+                        }
+                    }
+                    append(text, attributes)
+                case .code(let label, let text):
+                    append(label, codeLabel)
+                    if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        appendCode(text, color: ink, to: document)
+                    }
+                case .table(let caption, let headers, let rows):
+                    append(caption, subheading)
+                    for row in rows {
+                        // Pad the shorter side so no header or value is dropped.
+                        let count = max(headers.count, row.count)
+                        let labels = headers + Array(repeating: "", count: count - headers.count)
+                        let values = row + Array(repeating: "", count: count - row.count)
+                        let graphic = LibraryReadingGraphic.tableRow(headers: labels, values: values, width: graphicWidth)
+                        if !appendGraphic(graphic) {
+                            for (label, value) in zip(labels, values) {
+                                append(label.isEmpty ? value : "\(label): \(value)", body)
+                            }
+                        }
+                    }
+                case .figure(let caption, let flows):
+                    append(caption, subheading)
+                    append("Reconstructed from the chapter text", figureSource)
+                    if flows.count == 2,
+                       appendGraphic(LibraryReadingGraphic.compare(flows[0], flows[1], width: graphicWidth)) {
+                        continue
+                    }
+                    for flow in flows {
+                        if !appendGraphic(LibraryReadingGraphic.flow(flow, width: graphicWidth)) {
+                            if let label = flow.label { append(label, subheading) }
+                            for step in flow.steps {
+                                append(step.title, subheading)
+                                if let detail = step.detail { append(detail, body) }
+                            }
+                            if let note = flow.loopNote { append(note, body) }
+                        }
+                    }
+                }
+            }
         }
 
         append(record.path, metadata)
@@ -100,25 +182,29 @@ enum LibraryReadingPDF {
         if hasTranscript {
             append("Full transcript", heading)
             appendLink("Back to overview", to: "overview", as: link)
-            var prose = ""
-            for block in transcript.blocks {
-                switch block.style {
-                case .prose:
-                    prose += block.text
-                case .heading, .timecode:
-                    appendProse(TranscriptReadingCleanup.removeFillers(from: prose))
-                    prose = ""
-                    var attributes = block.style == .heading ? subheading : timecode
-                    if block.style == .timecode, let time = seconds(in: block.text) {
-                        let destination = chapterDestination(at: time)
-                        if chapterAnchors.remove(destination) != nil {
-                            attributes[destinationAnchor] = destination
+            if let edition {
+                appendEdition(edition)
+            } else {
+                var prose = ""
+                for block in transcript.blocks {
+                    switch block.style {
+                    case .prose:
+                        prose += block.text
+                    case .heading, .timecode:
+                        appendProse(TranscriptReadingCleanup.removeFillers(from: prose))
+                        prose = ""
+                        var attributes = block.style == .heading ? subheading : timecode
+                        if block.style == .timecode, let time = seconds(in: block.text) {
+                            let destination = chapterDestination(at: time)
+                            if chapterAnchors.remove(destination) != nil {
+                                attributes[destinationAnchor] = destination
+                            }
                         }
+                        append(block.text, attributes)
                     }
-                    append(block.text, attributes)
                 }
+                appendProse(TranscriptReadingCleanup.removeFillers(from: prose))
             }
-            appendProse(TranscriptReadingCleanup.removeFillers(from: prose))
         }
 
         let output = NSMutableData()
@@ -128,7 +214,6 @@ enum LibraryReadingPDF {
                                       [kCGPDFContextTitle as String: record.title] as CFDictionary) else {
             throw RenderError.layout
         }
-        let margins = CGRect(x: 22, y: 39, width: 316, height: 584)
         let area = CGPath(rect: margins, transform: nil)
         let framesetter = CTFramesetterCreateWithAttributedString(document)
         var offset = 0
@@ -147,8 +232,7 @@ enum LibraryReadingPDF {
                 let top = CGPoint(x: margins.minX, y: page.maxY)
                 if offset == 0 { context.addDestination("overview" as CFString, at: top) }
                 if offset == transcriptStart { context.addDestination("transcript" as CFString, at: top) }
-                CTFrameDraw(frame, context)
-                addNavigation(from: frame, document: document, textArea: margins, to: context)
+                drawFrame(frame, document: document, textArea: margins, hasGraphics: edition != nil, in: context)
                 context.textPosition = CGPoint(x: margins.minX, y: 20)
                 CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: "\(number)", attributes: metadata)), context)
                 context.endPDFPage()
@@ -164,6 +248,24 @@ enum LibraryReadingPDF {
     }
 
     private static func chapterDestination(at seconds: Int) -> String { "chapter-\(seconds)" }
+
+    private static func editionDestination(_ chapter: String, _ occurrence: Int) -> String {
+        "reading-\(occurrence)-\(chapter)"
+    }
+
+    private static func appendCode(_ text: String, color: NSColor, to document: NSMutableAttributedString) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.firstLineHeadIndent = 10
+        paragraph.headIndent = 17
+        paragraph.tailIndent = -10
+        paragraph.lineSpacing = 2
+        paragraph.lineBreakMode = .byWordWrapping
+        let font = NSFont(name: "Menlo-Regular", size: 12) ?? .monospacedSystemFont(ofSize: 12, weight: .regular)
+        document.append(NSAttributedString(string: text + "\n", attributes: [
+            .font: font, .foregroundColor: color, .paragraphStyle: paragraph, codePanel: document.length
+        ]))
+        document.append(NSAttributedString(string: "\n", attributes: [.font: NSFont.systemFont(ofSize: 5)]))
+    }
 
     /// Split long caption runs at sentence breaks or word boundaries while keeping the spoken text.
     private static func readingParagraphs(_ text: String) -> [String] {
@@ -190,27 +292,78 @@ enum LibraryReadingPDF {
         return result
     }
 
-    private static func addNavigation(from frame: CTFrame, document: NSAttributedString, textArea: CGRect,
-                                      to context: CGContext) {
-        guard let lines = CTFrameGetLines(frame) as? [CTLine], !lines.isEmpty else { return }
-        var origins = Array(repeating: CGPoint.zero, count: lines.count)
-        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: lines.count), &origins)
-        for (line, position) in zip(lines, origins) {
+    private static func drawFrame(_ frame: CTFrame, document: NSAttributedString, textArea: CGRect,
+                                  hasGraphics: Bool, in context: CGContext) {
+        guard let frameLines = CTFrameGetLines(frame) as? [CTLine], !frameLines.isEmpty else { return }
+        var origins = Array(repeating: CGPoint.zero, count: frameLines.count)
+        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: frameLines.count), &origins)
+        let lines = zip(frameLines, origins).map { line, position in
+            (line, CGPoint(x: textArea.minX + position.x, y: textArea.minY + position.y))
+        }
+        if hasGraphics {
+            drawCodePanels(lines, document: document, textArea: textArea, in: context)
+        } else {
+            CTFrameDraw(frame, context)
+        }
+        for (line, position) in lines {
             let location = CTLineGetStringRange(line).location
             guard location >= 0, location < document.length else { continue }
-            let x = textArea.minX + position.x
-            let y = textArea.minY + position.y
-            if let anchor = document.attribute(destinationAnchor, at: location, effectiveRange: nil) as? String {
-                context.addDestination(anchor as CFString, at: CGPoint(x: x, y: min(textArea.maxY, y + 34)))
+            if hasGraphics {
+                if let graphic = document.attribute(LibraryReadingGraphic.attribute, at: location, effectiveRange: nil)
+                    as? LibraryReadingGraphic {
+                    graphic.draw(in: context, at: position)
+                } else {
+                    context.textMatrix = .identity
+                    context.textPosition = position
+                    CTLineDraw(line, context)
+                }
+            }
+            var anchorRange = NSRange()
+            if let anchor = document.attribute(destinationAnchor, at: location, effectiveRange: &anchorRange) as? String,
+               location == anchorRange.location {
+                context.addDestination(anchor as CFString, at: CGPoint(x: position.x, y: min(textArea.maxY, position.y + 34)))
             }
             guard let destination = document.attribute(linkDestination, at: location, effectiveRange: nil) as? String else { continue }
             var ascent: CGFloat = 0
             var descent: CGFloat = 0
             let width = CTLineGetTypographicBounds(line, &ascent, &descent, nil)
-            let bounds = CGRect(x: x, y: y - descent,
+            let bounds = CGRect(x: position.x, y: position.y - descent,
                                 width: width, height: ascent + descent).insetBy(dx: -4, dy: -5)
             context.setDestination(destination as CFString, for: bounds)
         }
+    }
+
+    private static func drawCodePanels(_ lines: [(CTLine, CGPoint)], document: NSAttributedString,
+                                       textArea: CGRect, in context: CGContext) {
+        var panel: (id: Int, bounds: CGRect)?
+        func drawPanel() {
+            guard let panel else { return }
+            let path = CGPath(roundedRect: panel.bounds, cornerWidth: 5, cornerHeight: 5, transform: nil)
+            context.setFillColor(NSColor(srgbRed: 0.93, green: 0.96, blue: 0.97, alpha: 1).cgColor)
+            context.addPath(path)
+            context.fillPath()
+        }
+        for (line, position) in lines {
+            let location = CTLineGetStringRange(line).location
+            guard location >= 0, location < document.length,
+                  let id = document.attribute(codePanel, at: location, effectiveRange: nil) as? Int else {
+                drawPanel()
+                panel = nil
+                continue
+            }
+            var ascent: CGFloat = 0
+            var descent: CGFloat = 0
+            CTLineGetTypographicBounds(line, &ascent, &descent, nil)
+            let bounds = CGRect(x: textArea.minX, y: position.y - descent - 2,
+                                width: textArea.width, height: ascent + descent + 4)
+            if let current = panel, current.id == id {
+                panel = (id, current.bounds.union(bounds))
+            } else {
+                drawPanel()
+                panel = (id, bounds)
+            }
+        }
+        drawPanel()
     }
 
     private static func pageFrame(_ framesetter: CTFramesetter, document: NSAttributedString,

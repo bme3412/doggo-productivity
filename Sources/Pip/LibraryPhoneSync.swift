@@ -127,6 +127,7 @@ private enum LibraryPhoneMirror {
         var record: TranscriptRecord
         let rawText: String
         let highlights: [String]
+        let readingEdition: LibraryReadingEdition?
     }
 
     private struct Manifest: Codable {
@@ -189,7 +190,9 @@ private enum LibraryPhoneMirror {
         for entry in entries {
             try Task.checkCancellation()
             let id = String(entry.record.id)
-            let fingerprint = "\(LibraryReadingPDF.version):" + Data(SHA256.hash(data: try encoder.encode(entry))).base64EncodedString()
+            let editionVersion = entry.readingEdition == nil ? "" : ".\(LibraryReadingEdition.version)"
+            let digest = SHA256.hash(data: try encoder.encode(entry))
+            let fingerprint = "\(LibraryReadingPDF.version)\(editionVersion):" + Data(digest).base64EncodedString()
             let asset = manifest.files[id] ?? Manifest.File(name: filename(for: entry.record), fingerprint: nil)
             let destination = folder.appendingPathComponent(asset.name)
             let exists = try hasRegularFile(at: destination)
@@ -200,7 +203,8 @@ private enum LibraryPhoneMirror {
                 manifest.files[id] = asset
                 try encoder.encode(manifest).write(to: manifestURL, options: .atomic)
             }
-            let pdf = try LibraryReadingPDF.render(entry.record, rawText: entry.rawText, highlights: entry.highlights)
+            let pdf = try LibraryReadingPDF.render(entry.record, rawText: entry.rawText,
+                                                   highlights: entry.highlights, edition: entry.readingEdition)
             try Task.checkCancellation()
             try pdf.write(to: destination, options: .atomic)
             manifest.files[id]?.fingerprint = fingerprint
@@ -252,6 +256,7 @@ private enum LibraryPhoneMirror {
         }
 
         let decoder = JSONDecoder()
+        let directory = url.deletingLastPathComponent()
         var entries: [Entry] = []
         try read(db, "SELECT id, created_at, data, raw FROM transcripts ORDER BY id") { row in
             let id = sqlite3_column_int64(row, 0)
@@ -261,7 +266,10 @@ private enum LibraryPhoneMirror {
             }
             record.id = id
             record.createdAt = Date(timeIntervalSince1970: sqlite3_column_double(row, 1))
-            entries.append(Entry(record: record, rawText: try text(row, 3), highlights: highlights[id] ?? []))
+            let rawText = try text(row, 3)
+            let readingEdition = LibraryReadingEdition.load(for: id, rawText: rawText, in: directory)
+            entries.append(Entry(record: record, rawText: rawText, highlights: highlights[id] ?? [],
+                                 readingEdition: readingEdition))
         }
         return entries
     }

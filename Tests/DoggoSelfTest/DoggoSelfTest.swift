@@ -57,7 +57,8 @@ enum DoggoSelfTestRunner {
             let store = LibraryStore(url: database, onSave: sync.refresh)
             var record = TranscriptRecord(title: "Initial item", source: "", sourceType: "talk",
                                           summary: "Reading summary", category: "Test", subcategory: "",
-                                          keyIdeas: [], chapters: [], todos: [], wordCount: 3)
+                                          keyIdeas: [], chapters: [Chapter(title: "Notebook examples", start: "", summary: "")],
+                                          todos: [], wordCount: 3)
             record.rawText = "This transcript is searchable."
             guard let initialID = store.insert(record) else {
                 expect(false, "Phone sync fixture saved before enabling")
@@ -98,6 +99,44 @@ enum DoggoSelfTestRunner {
             expect(PDFDocument(url: newPDF)?.string?.contains("New item") == true, "The new item gets its own PDF")
             expect(PDFDocument(url: firstPDF)?.string?.contains("A saved highlight") == true,
                    "Saving a highlight refreshes its existing PDF")
+
+            let otherPDF = try Data(contentsOf: newPDF)
+            let edition = LibraryReadingEdition(blocks: [
+                .heading(text: "Python notebook", chapter: "Notebook examples"),
+                .code(label: "Python", text: "def sample():\n    return \"um, uh\""),
+                .table(caption: "Results", headers: ["Field", "Value"], rows: [["Status", "Complete", "Extra cell"]]),
+                .figure(caption: "Notebook flow", flows: [
+                    .init(label: nil, steps: [.init(title: "Run the cell", detail: "Read its result.")], loopNote: nil)
+                ])
+            ])
+            let editionURL = LibraryReadingEdition.url(for: initialID, rawText: record.rawText, in: directory)
+            try fm.createDirectory(at: editionURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(edition).write(to: editionURL, options: .atomic)
+            sync.refresh()
+            let editionStatus = await waitForUpdate()
+            expect(editionStatus == .updated(2), "Phone sync picks up a prepared reading edition")
+            let formatted = PDFDocument(url: firstPDF)
+            let formattedText = formatted?.string ?? ""
+            expect(formattedText.contains("return \"um, uh\"") && formattedText.contains("Complete")
+                       && formattedText.contains("Run the cell"), "Code, figure labels, and table cells are selectable")
+            expect(formattedText.contains("Extra cell"), "Table values beyond the headers are kept")
+            let cover = formatted?.page(at: 0)
+            let untimedChapter = cover?.annotations.first { annotation in
+                cover?.selection(for: annotation.bounds)?.string?.contains("Notebook examples") == true
+            }
+            let chapterDestination = untimedChapter?.destination ?? (untimedChapter?.action as? PDFActionGoTo)?.destination
+            expect(chapterDestination?.page?.string?.contains("Python notebook") == true,
+                   "A chapter in a reading edition can link to its heading without a timestamp")
+            let refreshedOtherPDF = try Data(contentsOf: newPDF)
+            expect(otherPDF == refreshedOtherPDF, "A reading edition changes only the matching saved item")
+
+            try Data("not a reading edition".utf8).write(to: editionURL, options: .atomic)
+            sync.refresh()
+            let corruptStatus = await waitForUpdate()
+            let fallbackText = PDFDocument(url: firstPDF)?.string ?? ""
+            expect(corruptStatus == .updated(2) && fallbackText.contains("This transcript is searchable.")
+                       && !fallbackText.contains("Python notebook"),
+                   "An unreadable reading edition falls back to the transcript without failing sync")
 
             expect(store.delete(id: newID), "Phone sync fixture deletes a transcript")
             let deleted = await waitForUpdate()
