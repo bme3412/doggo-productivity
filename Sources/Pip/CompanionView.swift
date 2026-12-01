@@ -45,6 +45,7 @@ struct CompanionView: View {
     @ObservedObject var dailyTodos: DailyTodos
     @ObservedObject var calendarEvents: CalendarEvents
     @ObservedObject var calendarSync: CalendarSync
+    @ObservedObject var roamer: DogRoamer
     let moveDog: (NSPoint) -> Void
     var alignment: Alignment = .bottomTrailing
     @State private var petting: DogPetting?
@@ -185,11 +186,12 @@ struct CompanionView: View {
         return DogView(mood: mood, moodChangedAt: mood == .petting ? (interactive?.started ?? baseChangedAt) : baseChangedAt,
                        bandana: bandana, hasTag: state.accessory == .brassTag, petting: interactive,
                        artwork: dog.artwork, scale: scale, motion: motion,
-                       pairPose: pairPose, syncedNow: syncedNow, isPaused: state.animationsPaused)
+                       pairPose: pairPose, syncedNow: syncedNow, isPaused: state.animationsPaused,
+                       facingRight: roamer.isRoaming && roamer.facingRight)
     }
 
     private var companionMood: Mood {
-        if tracker.walk != nil { return .walking }
+        if tracker.walk != nil || roamer.isMoving { return .walking }
         switch state.mood {
         case .celebrate, .wag, .excited, .happy, .drowsy, .coverEyes, .stretch:
             return state.mood
@@ -215,6 +217,7 @@ struct CompanionView: View {
     }
 
     private func updatePetting(_ point: CGPoint?) {
+        state.isPetting = point != nil
         guard let point else { petting = nil; return }
         let count = appearance.visibleDogs.count
         let index = dogIndex(at: point.x, count: count)

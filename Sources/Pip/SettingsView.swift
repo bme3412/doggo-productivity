@@ -33,6 +33,7 @@ struct SettingsView: View {
                     claudeSettings
                     wardenSettings
                     coachSettings
+                    dogSettings
                     siteSettings
                     focusGoalSettings
                 }
@@ -183,6 +184,17 @@ struct SettingsView: View {
                     .toggleStyle(.switch).labelsHidden()
             }
             Text("Syncs any Google, iCloud, or Exchange calendars signed into macOS System Settings › Internet Accounts. Gives a morning schedule brief, 5-minute meeting heads-ups with join links, and quick follow-up capture after meetings.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var dogSettings: some View {
+        card("Dogs") {
+            LabeledContent("Let the dogs roam") {
+                Toggle("Let the dogs roam", isOn: $state.roamEnabled)
+                    .toggleStyle(.switch).labelsHidden()
+            }
+            Text("The dogs stroll along the bottom of the screen now and then, pace beside you on focus walks, and come over to greet you when you’re back. They stay put while a menu or bubble is open, and when Reduce Motion is on.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

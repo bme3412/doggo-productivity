@@ -87,6 +87,12 @@ final class AppState: ObservableObject {
     @Published var level: Strictness = Prefs.level {
         didSet { Prefs.level = level }
     }
+    @Published var roamEnabled: Bool = Prefs.roamEnabled {
+        didSet {
+            Prefs.roamEnabled = roamEnabled
+            if !roamEnabled { roamer.returnHome() }
+        }
+    }
     @Published var coachReminders: Bool = Prefs.coachReminders {
         didSet { Prefs.coachReminders = coachReminders }
     }
@@ -128,6 +134,13 @@ final class AppState: ObservableObject {
     let goalBook: GoalBook
     let appearance: DogAppearance
     let dailyTodos: DailyTodos
+    let roamer = DogRoamer()
+    /// Set by the dog view while the pointer rests on a dog, so roaming waits for the petting to end.
+    var isPetting = false {
+        didSet { if isPetting != oldValue, !isPetting { updateMood() } }
+    }
+    private var awaySince: Date?
+    private var nextStrollAt = Date().addingTimeInterval(.random(in: 240...540))
     let calendarEvents: CalendarEvents
     let calendarSync: CalendarSync
 
@@ -175,6 +188,8 @@ final class AppState: ObservableObject {
         tracker.onSample = { [weak self] sample in self?.handleActivity(sample) }
         tracker.onWalkFinished = { [weak self] walk in self?.walkFinished(walk) }
         dailyTodos.onCompleted = { [weak self] item in self?.completeSource(of: item) }
+        roamer.canMove = { [weak self] forced in self?.canRoam(forced: forced) ?? false }
+        roamer.onMovingChanged = { [weak self] in self?.updateMood() }
         phone.refresh()
         refreshFocusHistory(at: Date())
         if accessory.requiredDays > bestFocusStreak { accessory = .classic }
@@ -187,7 +202,7 @@ final class AppState: ObservableObject {
         let new: Mood
         if case .bubble(let nudge) = overlay { new = nudge.mood }
         else if reaction == .celebrate { new = .celebrate }
-        else if tracker.walk != nil { new = .walking }
+        else if tracker.walk != nil || roamer.isMoving { new = .walking }
         else if let reaction { new = reaction }
         else if overlay != .none { new = .awake }
         else if isDoomscrolling { new = .coverEyes }
@@ -415,6 +430,7 @@ final class AppState: ObservableObject {
     private func handleActivity(_ sample: ActivitySample) {
         let evening = FocusCalendar.evening(for: sample.date)
         isLate = evening != nil
+        updateRoaming(sample)
         isDoomscrolling = sample.isDistracting && tracker.streakSeconds >= Double(Prefs.sighMinutes) * 60
         if sample.closedDistraction {
             if case .bubble(let nudge) = overlay {
@@ -664,16 +680,19 @@ final class AppState: ObservableObject {
         } else {
             tracker.startWalk(at: now)
         }
+        if roamEnabled { roamer.start(.walkPace) }
         updateMood()
     }
 
     func endFocusWalk() {
+        if roamer.behavior == .walkPace { roamer.returnHome() }
         tracker.endWalk()
         if overlay == .menu { overlay = .none }
         updateMood()
     }
 
     private func walkFinished(_ walk: FocusWalk) {
+        if roamer.behavior == .walkPace { roamer.returnHome() }
         if overlay == .none {
             showReminder(mood: .wag, action: "wags after the walk", text: "That’s \(walk.minutes) minutes. Good walk!")
         } else {
@@ -814,6 +833,46 @@ final class AppState: ObservableObject {
         case .bark: minutes = Prefs.barkMinutes
         }
         handleStreak(StreakEvent(kind: kind, host: host, minutes: minutes))
+    }
+
+    // MARK: - Roaming
+
+    private func canRoam(forced: Bool) -> Bool {
+        (forced || roamEnabled)
+            && overlay == .none
+            && dock == nil
+            && pairPlay == nil
+            && reaction == nil
+            && !isPetting
+            && !animationsPaused
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    /// Strolls now and then, greets you after time away, and heads home in the evening.
+    private func updateRoaming(_ sample: ActivitySample) {
+        guard sample.isActive else {
+            if awaySince == nil { awaySince = sample.date }
+            return
+        }
+        let returning = awaySince.map { sample.date.timeIntervalSince($0) >= 5 * 60 } ?? false
+        awaySince = nil
+        if isLate, let behavior = roamer.behavior, behavior != .walkPace {
+            if case .fetch = behavior {} else { roamer.returnHome() }
+        }
+        guard roamEnabled, !isLate, tracker.walk == nil, !roamer.isRoaming, canRoam(forced: false) else { return }
+        if returning {
+            roamer.start(.greet(mouseX: NSEvent.mouseLocation.x))
+        } else if sample.date >= nextStrollAt {
+            nextStrollAt = sample.date.addingTimeInterval(.random(in: 240...540))
+            roamer.start(.stroll)
+        }
+    }
+
+    /// Try a mood: start a stroll or greeting right away.
+    func demoRoam(_ behavior: DogRoamer.Behavior) {
+        overlay = .none
+        roamer.reset()
+        roamer.start(behavior, forced: true)
     }
 
     // MARK: - Tricks

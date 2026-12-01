@@ -44,6 +44,7 @@ enum DoggoSelfTestRunner {
         testMeetingAwareWalks()
         testGoalTimeWindows()
         testDogTricks()
+        testDogRoamingTargets()
 
         print("DoggoSelfTest: \(passed) passed, \(failed) failed")
         if failed > 0 { exit(1) }
@@ -396,6 +397,28 @@ enum DoggoSelfTestRunner {
             let unknown = GoalStepReference(goalID: UUID(), stepID: UUID())
             expect(book.isInTimeWindow(unknown, at: eight), "An unknown goal doesn't block suggestions")
         }
+    }
+
+    @MainActor
+    private static func testDogRoamingTargets() {
+        let bounds = DogRoamer.Bounds(homeX: 1000, minX: 10, maxX: 1200, dogWidth: 210)
+        let strolls = stride(from: 0.0, through: 1.0, by: 0.05).map {
+            DogRoamer.target(for: .stroll, bounds: bounds, random: $0)
+        }
+        expect(strolls.allSatisfy { $0 >= bounds.minX && $0 <= bounds.maxX }, "Strolls stay on screen")
+        expect(strolls.allSatisfy { abs($0 - bounds.homeX) <= DogRoamer.strollRadius }, "Strolls stay near home")
+        expect(strolls.allSatisfy { abs($0 - bounds.homeX) >= 80 || $0 == bounds.maxX }, "A stroll goes somewhere")
+        expect(DogRoamer.target(for: .stroll, bounds: bounds, random: 0.99) == bounds.maxX,
+               "A stroll toward the edge stops at the screen edge")
+        expect(DogRoamer.target(for: .walkPace, bounds: bounds, random: 0, leg: 0) == 840
+                   && DogRoamer.target(for: .walkPace, bounds: bounds, random: 0, leg: 1) == 1160,
+               "Walk pacing alternates around home")
+        expect(DogRoamer.target(for: .greet(mouseX: 905), bounds: bounds, random: 0) == 800,
+               "A greeting heads under the pointer")
+        expect(DogRoamer.target(for: .greet(mouseX: 0), bounds: bounds, random: 0) == 600,
+               "A greeting stays within reach of home")
+        expect(DogRoamer.target(for: .fetch(targetX: 5000), bounds: bounds, random: 0) == bounds.maxX,
+               "Fetching never leaves the screen")
     }
 
     private static func testDogTricks() {

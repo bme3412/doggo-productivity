@@ -64,7 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         companionHost = NSHostingView(rootView: CompanionView(state: state, appearance: state.appearance,
                                                                tracker: state.tracker, dailyTodos: state.dailyTodos,
                                                                calendarEvents: state.calendarEvents,
-                                                               calendarSync: state.calendarSync) { [weak self] origin in
+                                                               calendarSync: state.calendarSync,
+                                                               roamer: state.roamer) { [weak self] origin in
             self?.moveDog(to: origin)
         })
         companionHost.sizingOptions = []
@@ -72,6 +73,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         companionHost.layer?.backgroundColor = .clear
         panel.contentView = companionHost
         dogOrigin = Prefs.dogOrigin
+        state.roamer.bounds = { [weak self] in self?.roamBounds() }
+        state.roamer.onMove = { [weak self] _ in
+            guard let self else { return }
+            self.place(expanded: self.state.overlay != .none)
+        }
         place(expanded: false)
         panel.orderFrontRegardless()
 
@@ -173,22 +179,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func moveDog(to origin: NSPoint) {
+        state.roamer.reset()
         dogOrigin = origin
         Prefs.dogOrigin = origin
         place(expanded: state.overlay != .none)
     }
 
-    private func place(expanded: Bool) {
-        guard let fallbackScreen = NSScreen.main ?? NSScreen.screens.first else { return }
+    /// The dogs' saved home spot (before roaming) and the screen area they live on.
+    private func homePlacement() -> (origin: NSPoint, visibleFrame: NSRect, graphic: CGSize)? {
+        guard let fallbackScreen = NSScreen.main ?? NSScreen.screens.first else { return nil }
         let graphic = DogView.groupSize(count: state.appearance.visibleDogs.count)
+        let dock = CompanionView.dockBlock(dock: state.dock, itemCount: state.dailyTodos.items.count)
+        let fallback = fallbackScreen.visibleFrame
+        let origin = dogOrigin ?? NSPoint(x: fallback.maxX - graphic.width - CompanionView.horizontalInset - 8,
+                                          y: fallback.minY + CompanionView.verticalInset + dock + 6)
+        let center = NSPoint(x: origin.x + graphic.width / 2, y: origin.y + graphic.height / 2)
+        let visibleFrame = NSScreen.screens.first { $0.frame.contains(center) }?.visibleFrame ?? fallback
+        return (origin, visibleFrame, graphic)
+    }
+
+    private func roamBounds() -> DogRoamer.Bounds? {
+        guard let home = homePlacement() else { return nil }
+        let insetFrame = home.visibleFrame.insetBy(dx: CompanionView.horizontalInset, dy: 0)
+        let maxX = insetFrame.maxX - home.graphic.width
+        let homeX = min(max(home.origin.x, insetFrame.minX), maxX)
+        return DogRoamer.Bounds(homeX: homeX, minX: insetFrame.minX, maxX: maxX, dogWidth: home.graphic.width)
+    }
+
+    private func place(expanded: Bool) {
+        guard let home = homePlacement() else { return }
+        let graphic = home.graphic
+        let visibleFrame = home.visibleFrame
+        let origin = NSPoint(x: home.origin.x + state.roamer.offset, y: home.origin.y)
         let dock = CompanionView.dockBlock(dock: state.dock, itemCount: state.dailyTodos.items.count)
         let horizontalInset = CompanionView.horizontalInset
         let verticalInset = CompanionView.verticalInset
-        let fallback = fallbackScreen.visibleFrame
-        let origin = dogOrigin ?? NSPoint(x: fallback.maxX - graphic.width - horizontalInset - 8,
-                                          y: fallback.minY + verticalInset + dock + 6)
-        let center = NSPoint(x: origin.x + graphic.width / 2, y: origin.y + graphic.height / 2)
-        let visibleFrame = NSScreen.screens.first { $0.frame.contains(center) }?.visibleFrame ?? fallback
         let insetFrame = visibleFrame.insetBy(dx: horizontalInset, dy: verticalInset)
         // Keep the switches under the dogs, above the bottom of the screen.
         let graphicY = min(max(origin.y, insetFrame.minY + dock),
@@ -285,6 +310,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         tricksItem.submenu = tricksMenu
         demoMenu.addItem(tricksItem)
+        demoMenu.addItem(.separator())
+        demoMenu.addItem(item("Stroll", #selector(demoStroll)))
+        demoMenu.addItem(item("Greet", #selector(demoGreet)))
         demoItem.submenu = demoMenu
         menu.addItem(demoItem)
 
@@ -355,6 +383,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         revealCompanion()
         let kind = (sender.representedObject as? String).flatMap(PairPlayKind.init(rawValue:))
         state.triggerPairPlay(kind, force: true)
+    }
+
+    @objc private func demoStroll() {
+        revealCompanion()
+        state.demoRoam(.stroll)
+    }
+
+    @objc private func demoGreet() {
+        revealCompanion()
+        state.demoRoam(.greet(mouseX: NSEvent.mouseLocation.x))
     }
 
     @objc private func demoTrick(_ sender: NSMenuItem) {

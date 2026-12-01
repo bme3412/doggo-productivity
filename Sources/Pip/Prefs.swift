@@ -40,6 +40,7 @@ enum Prefs {
         d.register(defaults: [
             "level": Strictness.fetch.rawValue,
             "coachReminders": true,
+            "roamEnabled": true,
             "calendarAssistant": true,
             "sighMinutes": 15,
             "fetchMinutes": 20,
@@ -63,6 +64,11 @@ enum Prefs {
         get { Strictness(rawValue: d.integer(forKey: "level")) ?? .fetch }
         set { d.set(newValue.rawValue, forKey: "level") }
     }
+    static var roamEnabled: Bool {
+        get { d.bool(forKey: "roamEnabled") }
+        set { d.set(newValue, forKey: "roamEnabled") }
+    }
+
     static var coachReminders: Bool {
         get { d.bool(forKey: "coachReminders") }
         set { d.set(newValue, forKey: "coachReminders") }
