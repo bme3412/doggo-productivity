@@ -199,6 +199,17 @@ enum Prefs {
         set { d.set(newValue, forKey: "lastGreetingDay") }
     }
 
+    /// The day you first met the dogs ("yyyy-MM-dd"), for their anniversary.
+    static var firstDay: String? {
+        get { d.string(forKey: "firstDay") }
+        set { d.set(newValue, forKey: "firstDay") }
+    }
+
+    static var lastAnniversaryDay: String? {
+        get { d.string(forKey: "lastAnniversaryDay") }
+        set { d.set(newValue, forKey: "lastAnniversaryDay") }
+    }
+
     static var lastBedtimeEvening: String? {
         get { d.string(forKey: "lastBedtimeEvening") }
         set { d.set(newValue, forKey: "lastBedtimeEvening") }

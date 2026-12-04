@@ -205,7 +205,7 @@ struct SettingsView: View {
                 Toggle("Dog sounds", isOn: $state.dogSounds)
                     .toggleStyle(.switch).labelsHidden()
             }
-            Text("A Santa hat in December, a party hat on New Year’s Day, and a witch hat before Halloween. Sounds are soft yips and woofs for celebrations, fetch, and barks, and stay quiet during calls. While a call is on, the dogs lie down and hold every bubble and reminder.")
+            Text("Hats for Valentine’s Day, St. Patrick’s Day, Halloween week, December, and New Year’s Day, plus a birthday hat each year on the day you met. Sounds are soft yips and woofs for celebrations, fetch, and barks, and stay quiet during calls. While a call is on, the dogs lie down and hold every bubble and reminder.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

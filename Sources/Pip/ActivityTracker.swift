@@ -524,6 +524,23 @@ final class ActivityTracker: ObservableObject {
         return dir
     }
 
+    /// The oldest day with saved activity, if any.
+    static func earliestSavedDay() -> String? {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.compactMap { name -> String? in
+            guard name.hasSuffix(".json") else { return nil }
+            let day = String(name.dropLast(5))
+            return dayDate(day) == nil ? nil : day
+        }.min()
+    }
+
+    /// Parses a "yyyy-MM-dd" day key as local noon, so it lands on the right calendar day.
+    nonisolated static func dayDate(_ day: String) -> Date? {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3, (1...12).contains(parts[1]), (1...31).contains(parts[2]) else { return nil }
+        return Calendar.autoupdatingCurrent.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
+    }
+
     static func load(date: String) -> DayStats {
         let url = folder.appendingPathComponent("\(date).json")
         if let data = try? Data(contentsOf: url),

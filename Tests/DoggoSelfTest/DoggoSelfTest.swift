@@ -387,7 +387,7 @@ enum DoggoSelfTestRunner {
                 return
             }
             let step = GoalStep(title: "Run 2 miles")
-            book.addSteps([step], to: goalID)
+            _ = book.addSteps([step], to: goalID)
             book.updateGoalSchedule(goalID, timeWindow: .morning)
             let reference = GoalStepReference(goalID: goalID, stepID: step.id)
             var calendar = Calendar(identifier: .gregorian)
@@ -482,6 +482,40 @@ enum DoggoSelfTestRunner {
         expect(SeasonalOutfit.current(on: day(10, 30), calendar: calendar) == .witchHat, "Witch hat before Halloween")
         expect(SeasonalOutfit.current(on: day(10, 24), calendar: calendar) == nil, "No witch hat in mid-October")
         expect(SeasonalOutfit.current(on: day(6, 1), calendar: calendar) == nil, "No hat in June")
+        expect(SeasonalOutfit.current(on: day(2, 14), calendar: calendar) == .heartBoppers, "Heart boppers on Valentine's Day")
+        expect(SeasonalOutfit.current(on: day(3, 17), calendar: calendar) == .shamrockHat, "Shamrock hat on St. Patrick's Day")
+        expect(SeasonalOutfit.current(on: day(3, 18), calendar: calendar) == nil, "No hat the day after St. Patrick's Day")
+
+        func date(_ year: Int, _ month: Int, _ day: Int) -> Date {
+            calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12))!
+        }
+        let met = date(2025, 6, 1)
+        expect(SeasonalOutfit.yearsTogether(on: date(2025, 6, 1), metOn: met, calendar: calendar) == nil,
+               "The day you meet isn't an anniversary")
+        expect(SeasonalOutfit.yearsTogether(on: date(2026, 6, 1), metOn: met, calendar: calendar) == 1, "One year together")
+        expect(SeasonalOutfit.yearsTogether(on: date(2028, 6, 1), metOn: met, calendar: calendar) == 3, "Three years together")
+        expect(SeasonalOutfit.yearsTogether(on: date(2026, 6, 2), metOn: met, calendar: calendar) == nil, "No anniversary the next day")
+        expect(SeasonalOutfit.current(on: date(2026, 6, 1), metOn: met, calendar: calendar) == .birthdayHat,
+               "Birthday hat on the anniversary")
+        expect(SeasonalOutfit.current(on: date(2026, 12, 10), metOn: date(2025, 12, 10), calendar: calendar) == .birthdayHat,
+               "The anniversary wins over a holiday hat")
+        let leap = date(2024, 2, 29)
+        expect(SeasonalOutfit.yearsTogether(on: date(2025, 2, 28), metOn: leap, calendar: calendar) == 1,
+               "A leap-day meeting is celebrated on February 28")
+        expect(SeasonalOutfit.yearsTogether(on: date(2028, 2, 29), metOn: leap, calendar: calendar) == 4
+               && SeasonalOutfit.yearsTogether(on: date(2028, 2, 28), metOn: leap, calendar: calendar) == nil,
+               "A leap-day meeting is celebrated on February 29 in leap years")
+        expect(AppState.anniversaryText(years: 1).hasPrefix("One year together")
+               && AppState.anniversaryText(years: 2).hasPrefix("2 years together"), "Anniversary copy counts the years")
+        expect(ActivityTracker.dayDate("2025-06-01").map { calendar.component(.day, from: $0) } == 1
+               && ActivityTracker.dayDate("2025-13-01") == nil && ActivityTracker.dayDate("notes") == nil,
+               "Day keys parse only when they're real dates")
+
+        for reminder in CoachReminder.allCases {
+            let message = AppState.coachMessage(for: reminder)
+            expect(message.text.count <= 40 && !message.text.contains(where: \.isNumber),
+                   "Coach reminders are one short sentence with numbers kept in the context line")
+        }
 
         for sound in DogSounds.Sound.allCases {
             let samples = DogSounds.samples(for: sound, sampleRate: 8_000)

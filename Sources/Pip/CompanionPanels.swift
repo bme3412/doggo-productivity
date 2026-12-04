@@ -172,22 +172,28 @@ struct CoachPanel: View {
     @ObservedObject var state: AppState
     @ObservedObject var tracker: ActivityTracker
 
+    /// One sentence, one quiet line of context, and one obvious action, like the speech bubbles.
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("\(Format.duration(tracker.deskSeconds)) at your Mac")
-                .font(.system(size: 20, weight: .semibold))
-            Text(state.coachReminders
-                 ? "Next stand break in \(Format.countdown(CoachReminder.untilNextStand(at: tracker.deskSeconds)))."
-                 : "Desk reminders are paused.")
-                .font(.system(size: 12)).foregroundStyle(Theme.muted)
-                .monospacedDigit()
-            Toggle("Posture, stretch, and water reminders", isOn: $state.coachReminders)
-                .toggleStyle(.switch)
-                .font(.system(size: 12, weight: .medium))
-            Text("Doggo checks in about posture, stretching, and water. After two hours at your Mac, he’ll suggest a walk.")
-                .font(.system(size: 12)).foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            PillButton(title: "I took a break", primary: true) { state.takeCoachBreak() }
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("\(Format.duration(tracker.deskSeconds)) at your Mac")
+                    .font(.system(size: 20, weight: .semibold))
+                Text(state.coachReminders
+                     ? "Stand break in \(Format.countdown(CoachReminder.untilNextStand(at: tracker.deskSeconds)))"
+                     : "Reminders paused")
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
+                    .monospacedDigit()
+            }
+            HStack {
+                Button(state.coachReminders ? "Pause reminders" : "Resume reminders") {
+                    state.coachReminders.toggle()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.muted)
+                Spacer()
+                PillButton(title: "I took a break", primary: true) { state.takeCoachBreak() }
+            }
         }
     }
 }

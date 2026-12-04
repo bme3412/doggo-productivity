@@ -156,6 +156,8 @@ final class AppState: ObservableObject {
         didSet { if isPetting != oldValue, !isPetting { updateMood() } }
     }
     private var awaySince: Date?
+    /// The day you first met the dogs, for their anniversary hat and greeting.
+    let firstDay: Date?
     private var nextStrollAt = Date().addingTimeInterval(.random(in: 240...540))
     let calendarEvents: CalendarEvents
     let calendarSync: CalendarSync
@@ -199,6 +201,10 @@ final class AppState: ObservableObject {
         dailyTodos = DailyTodos()
         calendarEvents = CalendarEvents()
         calendarSync = CalendarSync()
+        if Prefs.firstDay == nil {
+            Prefs.firstDay = ActivityTracker.earliestSavedDay() ?? ActivityTracker.dayString(Date())
+        }
+        firstDay = Prefs.firstDay.flatMap(ActivityTracker.dayDate)
         tracker.onStreak = { [weak self] event in self?.handleStreak(event) }
         tracker.onDistractionThreshold = { [weak self] event in self?.handleDistractionThreshold(event) ?? false }
         tracker.onSample = { [weak self] sample in self?.handleActivity(sample) }
@@ -493,12 +499,13 @@ final class AppState: ObservableObject {
             return
         }
         if deliverWeeklyReportIfDue(at: sample.date) { return }
+        if celebrateAnniversaryIfDue(at: sample.date) { return }
         if let evening {
             let key = ActivityTracker.dayString(evening)
             if Prefs.lastBedtimeEvening != key {
                 Prefs.lastBedtimeEvening = key
                 let time = sample.date.formatted(.dateTime.hour().minute())
-                showReminder(mood: .drowsy, action: "yawns", text: "It’s \(time). We should sleep.")
+                showReminder(mood: .drowsy, action: "yawns", badge: time, text: "We should get some sleep.")
                 return
             }
         }
@@ -775,27 +782,27 @@ final class AppState: ObservableObject {
         if calendarAssistant, calendarSync.currentEvent(at: Date()) != nil { return }
         guard let due = CoachReminder.latest(at: tracker.deskSeconds), due.time > lastCoachReminder else { return }
         lastCoachReminder = due.time
-        switch due.reminder {
-        case .posture:
-            showReminder(mood: .alert, action: "perks up", text: "Quick posture check: relax your shoulders.")
-        case .stretch:
-            showReminder(mood: .stretch, action: "stretches", text: "Stretch with me?")
-        case .stand:
-            showReminder(mood: .alert, action: "gets to his feet", text: "Time to stand and move a little.",
-                         primary: ("Taking a break", .coachBreak))
-        case .water:
-            showReminder(mood: .alert, action: "looks up", text: "Water break? Let’s both have a sip.")
-        case .walk:
-            showReminder(mood: .alert, action: "waits by the door",
-                         text: "Two hours at your Mac. Walk?",
-                         primary: ("Taking a break", .coachBreak))
+        let atDesk = "\(Format.duration(tracker.deskSeconds)) at your Mac"
+        let message = Self.coachMessage(for: due.reminder)
+        showReminder(mood: message.mood, action: message.action, badge: atDesk, text: message.text,
+                     primary: message.offersBreak ? ("Taking a break", .coachBreak) : ("OK", .dismiss))
+    }
+
+    /// One short sentence per reminder; the time at your Mac goes in the bubble's context line.
+    nonisolated static func coachMessage(for reminder: CoachReminder) -> (mood: Mood, action: String, text: String, offersBreak: Bool) {
+        switch reminder {
+        case .posture: return (.alert, "perks up", "Relax your shoulders.", false)
+        case .stretch: return (.stretch, "stretches", "Stretch with me?", false)
+        case .stand: return (.alert, "gets to his feet", "Time to stand and move.", true)
+        case .water: return (.alert, "looks up", "Water break? I’ll have some too.", false)
+        case .walk: return (.alert, "waits by the door", "Walk with me?", true)
         }
     }
 
-    private func showReminder(mood: Mood, action: String, text: String,
+    private func showReminder(mood: Mood, action: String, badge: String? = nil, text: String,
                               primary: (String, NudgeAction) = ("OK", .dismiss)) {
         let later: (String, NudgeAction)? = primary.1 == .dismiss ? nil : ("Later", .dismiss)
-        overlay = .bubble(Nudge(mood: mood, action: action, text: text, primary: primary, secondary: later))
+        overlay = .bubble(Nudge(mood: mood, action: action, badge: badge, text: text, primary: primary, secondary: later))
         autoDismiss(after: 18)
     }
 
@@ -899,7 +906,30 @@ final class AppState: ObservableObject {
 
     /// The current seasonal hat, if outfits are on.
     var headwear: SeasonalOutfit? {
-        seasonalOutfits ? SeasonalOutfit.current(on: Date()) : nil
+        seasonalOutfits ? SeasonalOutfit.current(on: Date(), metOn: firstDay) : nil
+    }
+
+    /// Once on each anniversary of the day you met, a party and a thank-you.
+    private func celebrateAnniversaryIfDue(at date: Date) -> Bool {
+        let today = ActivityTracker.dayString(date)
+        guard let firstDay, Prefs.lastAnniversaryDay != today,
+              let years = SeasonalOutfit.yearsTogether(on: date, metOn: firstDay) else { return false }
+        Prefs.lastAnniversaryDay = today
+        overlay = .bubble(Nudge(
+            mood: .celebrate,
+            action: "wiggles in a party hat",
+            badge: "Since \(firstDay.formatted(.dateTime.month(.abbreviated).day().year()))",
+            text: Self.anniversaryText(years: years),
+            primary: ("Good dog", .positiveAck)
+        ))
+        playSound(.yip)
+        autoDismiss(after: 30)
+        return true
+    }
+
+    nonisolated static func anniversaryText(years: Int) -> String {
+        let count = years == 1 ? "One year" : "\(years) years"
+        return "\(count) together today. Thanks for all the walks!"
     }
 
     func playSound(_ sound: DogSounds.Sound) {

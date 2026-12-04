@@ -559,12 +559,12 @@ struct MenuView: View {
     private var actions: some View {
         VStack(alignment: .leading, spacing: 6) {
             if tracker.walk == nil {
-                option("Focus walk · 25m", systemImage: "figure.walk", dark: true) { state.startFocusWalk() }
+                option("Focus walk", detail: "25 min", systemImage: "figure.walk", dark: true) { state.startFocusWalk() }
             } else {
-                option("End focus walk", systemImage: "stop.circle", dark: true) { state.endFocusWalk() }
+                option("End walk", systemImage: "stop.circle", dark: true) { state.endFocusWalk() }
             }
-            option("Suggest next action", systemImage: "sparkles") { state.suggestGoalAction() }
-            option(hasPair ? "Playtime!" : "Zoomies!", systemImage: "pawprint.fill") {
+            option("Next step", systemImage: "sparkles") { state.suggestGoalAction() }
+            option(hasPair ? "Playtime" : "Zoomies", systemImage: "pawprint.fill") {
                 state.triggerPairPlay(nil, force: true)
             }
             HStack(spacing: 6) {
@@ -581,7 +581,8 @@ struct MenuView: View {
         .padding(.vertical, 4)
     }
 
-    private func option(_ title: String, systemImage: String, dark: Bool = false, action: @escaping () -> Void) -> some View {
+    private func option(_ title: String, detail: String? = nil, systemImage: String, dark: Bool = false,
+                        action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: systemImage)
@@ -590,12 +591,18 @@ struct MenuView: View {
                     .foregroundStyle(dark ? Color.white.opacity(0.92) : Theme.trail)
                     .accessibilityHidden(true)
                 Text(title)
-                    .font(.system(size: 12.5, weight: dark ? .semibold : .medium))
+                    .font(.system(size: 13.5, weight: dark ? .semibold : .medium))
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                if let detail {
+                    Text(detail)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(dark ? Color.white.opacity(0.65) : Theme.muted)
+                        .monospacedDigit()
+                }
             }
             .padding(.horizontal, 13)
-            .frame(maxWidth: .infinity, minHeight: 34)
+            .frame(maxWidth: .infinity, minHeight: 36)
             .foregroundStyle(dark ? Color.white : Theme.ink)
             .background(
                 Capsule()
@@ -620,10 +627,10 @@ struct MenuView: View {
                     .foregroundStyle(Theme.trail)
                     .accessibilityHidden(true)
                 Text(title)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity, minHeight: 34)
+            .frame(maxWidth: .infinity, minHeight: 36)
             .foregroundStyle(Theme.ink)
             .background(
                 Capsule()
@@ -990,7 +997,7 @@ struct PanelCard: View {
         case .warden: return "Today so far"
         case .weeklyReport: return "Weekly report"
         case .accessories: return "Accessories"
-        case .coach: return "Coach reminders"
+        case .coach: return "Coach"
         case .nextStep: return "What’s my next step?"
         case .tricks: return "Tricks"
         }

@@ -1463,7 +1463,74 @@ private struct DogPainter {
                     $0.closeSubpath()
                 }, Color(hex: 0x4A3B5C))
                 fill(hat, rrect(left.x + 0.15 * r, base.y - 4.5, 1.06 * r, 3.5, 1), Color(hex: 0xE58A3A))
+            case .heartBoppers:
+                // A headband with two hearts bobbing on wire stalks.
+                let band = path {
+                    $0.move(to: CGPoint(x: left.x + 0.05 * r, y: base.y + 1))
+                    $0.addQuadCurve(to: CGPoint(x: right.x - 0.05 * r, y: base.y + 1),
+                                    control: CGPoint(x: base.x, y: base.y - 0.32 * r))
+                }
+                stroke(hat, band, Color(hex: 0xC2365A), 3.5)
+                let bob = 0.05 * r * sin(2 * .pi * phase(1.4))
+                for (dx, lean) in [(-0.3, -0.25), (0.32, 0.3)] {
+                    let foot = CGPoint(x: base.x + dx * r, y: base.y - 0.18 * r)
+                    let top = CGPoint(x: foot.x + lean * r, y: foot.y - 0.78 * r + bob)
+                    stroke(hat, path {
+                        $0.move(to: foot)
+                        $0.addQuadCurve(to: top, control: CGPoint(x: foot.x - 0.1 * r, y: foot.y - 0.45 * r))
+                    }, Color(hex: 0x5A4048), 1.4)
+                    fill(hat, heart(top.x, top.y, 0.3 * r), Color(hex: 0xE84A6F))
+                    fill(hat, ellipse(top.x - 0.1 * r, top.y - 0.1 * r, 0.05 * r, 0.05 * r), .white.opacity(0.7))
+                }
+            case .shamrockHat:
+                // A small green top hat with a gold band and a clover.
+                let green = Color(hex: 0x2F8F4E)
+                fill(hat, rrect(left.x - 0.05 * r, base.y - 0.12 * r, 1.46 * r, 0.22 * r, 0.11 * r), green)
+                fill(hat, path {
+                    $0.move(to: CGPoint(x: base.x - 0.42 * r, y: base.y - 0.05 * r))
+                    $0.addLine(to: CGPoint(x: base.x - 0.36 * r, y: base.y - 0.95 * r))
+                    $0.addLine(to: CGPoint(x: base.x + 0.44 * r, y: base.y - 0.95 * r))
+                    $0.addLine(to: CGPoint(x: base.x + 0.5 * r, y: base.y - 0.05 * r))
+                    $0.closeSubpath()
+                }, green)
+                fill(hat, rrect(base.x - 0.41 * r, base.y - 0.34 * r, 0.9 * r, 0.16 * r, 1), Color(hex: 0xE9B949))
+                let clover = CGPoint(x: base.x + 0.05 * r, y: base.y - 0.62 * r)
+                let leaf = 0.1 * r
+                for angle in [-90.0, 30.0, 150.0] {
+                    let a = angle * .pi / 180
+                    fill(hat, ellipse(clover.x + cos(a) * leaf, clover.y + sin(a) * leaf, leaf, leaf), Color(hex: 0x9BE07A))
+                }
+            case .birthdayHat:
+                // A polka-dot party cone with a candle, for the anniversary of the day you met.
+                let tip = CGPoint(x: base.x + 0.1 * r, y: base.y - 1.25 * r)
+                let cone = path { $0.move(to: left); $0.addLine(to: tip); $0.addLine(to: right); $0.closeSubpath() }
+                fill(hat, cone, Color(hex: 0xF07A9A))
+                var dots = hat
+                dots.clip(to: cone)
+                for (dx, dy) in [(-0.3, 0.2), (0.25, 0.3), (-0.02, 0.62), (0.35, 0.78), (-0.4, 0.55), (0.1, 0.95)] {
+                    fill(dots, ellipse(left.x + (0.68 + dx) * r, base.y - dy * r, 0.08 * r, 0.08 * r), Color(hex: 0xFFF3C4))
+                }
+                fill(hat, rrect(tip.x - 1.5, tip.y - 0.3 * r, 3, 0.3 * r, 1), Color(hex: 0x7FB8F0))
+                let flicker = 1 + 0.15 * sin(2 * .pi * phase(0.5))
+                fill(hat, ellipse(tip.x, tip.y - 0.38 * r, 0.08 * r, 0.13 * r * flicker), Color(hex: 0xF6C744))
             }
+        }
+    }
+
+    func heart(_ cx: Double, _ cy: Double, _ size: Double) -> Path {
+        path {
+            $0.move(to: CGPoint(x: cx, y: cy + size * 0.85))
+            $0.addCurve(to: CGPoint(x: cx - size, y: cy - size * 0.15),
+                        control1: CGPoint(x: cx - size * 0.35, y: cy + size * 0.5),
+                        control2: CGPoint(x: cx - size, y: cy + size * 0.3))
+            $0.addArc(center: CGPoint(x: cx - size * 0.5, y: cy - size * 0.2), radius: size * 0.5,
+                      startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
+            $0.addArc(center: CGPoint(x: cx + size * 0.5, y: cy - size * 0.2), radius: size * 0.5,
+                      startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
+            $0.addCurve(to: CGPoint(x: cx, y: cy + size * 0.85),
+                        control1: CGPoint(x: cx + size, y: cy + size * 0.3),
+                        control2: CGPoint(x: cx + size * 0.35, y: cy + size * 0.5))
+            $0.closeSubpath()
         }
     }
 
